@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
-import { snapshot, bars, mapping } from "../fixtures.js";
+import { snapshot, bars, investors, mapping } from "../fixtures.js";
 import { backtest } from "../../public/radar-engine.js";
+import { handleRadar } from "../../src/radar.js";
 
 async function mockRadar(page, { slow = false, failures = false } = {}) {
   const errors = [];
@@ -151,5 +152,39 @@ test("AI role reports are rendered from structured data and tolerate one role fa
   await expect(page.locator("#radarAi-flow")).toContainText("외국인 순매수: 100주");
   await expect(page.locator("#radarAi-technical")).toContainText("테스트용 모델 오류");
   await expect(page.locator("#radarAi")).toBeEnabled();
+  expect(errors).toEqual([]);
+});
+
+test("existing KIS connection enables all three expert reports without OpenAI setup", async ({ page }) => {
+  const errors = await mockRadar(page);
+  const history = bars(150);
+  const env = { KIS_APP_KEY: "browser-fixture-key", KIS_APP_SECRET: "browser-fixture-secret" };
+  const services = {
+    requireEnv(env, keys) { if (keys.some(key => !env[key])) throw new Error("Missing test key"); },
+    normalizeCode(code) { if (!/^\d{6}$/.test(code)) throw new Error("Invalid code"); return code; },
+    async kisDailyChart() { return history; }, async kisInvestor() { return { output: investors(history) }; },
+    async kisCurrentPrice() { return { output: { hts_kor_isnm: "KIS 테스트 기업", stck_prpr: "12000" } }; },
+    async kisIncomeStatement() { return { output: [{ stac_yymm: "202512", bsop_prfi: "20", sale_account: "100" }, { stac_yymm: "202412", bsop_prfi: "10" }] }; },
+    async fetchNewsRisk() { return { available: true, headlines: [] }; },
+  };
+  for (const path of ["status", "ai"]) await page.route(`**/api/radar/${path}`, async route => {
+    const request = route.request();
+    const response = await handleRadar(new Request(request.url(), { method: request.method(), headers: request.headers(), ...(request.postData() ? { body: request.postData() } : {}) }), env, services);
+    await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
+  });
+  await page.goto("/#radar");
+  await expect(page.locator("#radarConfig")).toContainText("기존 KIS 데이터 · 규칙 기반 분석");
+  await expect(page.locator("#radarConfig")).not.toContainText("OPENAI_API_KEY");
+  await page.locator("#radarScope").selectOption("liquid"); await page.locator("#radarScan").click();
+  await expect(page.locator("#radarProgressText")).toContainText("완료 2"); await page.locator('[data-code="005930"]').click();
+  await expect(page.locator("#radarAi")).toBeEnabled();
+  await expect(page.locator("#radarAiHint")).toContainText("추가 API 설정 없이");
+  await page.locator("#radarAi").click();
+  await expect(page.locator("#radarAiResult")).toContainText("관점별 결과");
+  for (const role of ["flow", "technical", "business"]) await expect(page.locator(`#radarAi-${role}`)).toContainText("KIS 데이터 · 규칙 기반 분석");
+  await expect(page.locator("#radarAi-flow")).toContainText("누적 순매수");
+  await expect(page.locator("#radarAi-business")).toContainText("연간 영업이익");
+  await expect(page.locator("#radarAiResult")).not.toContainText("토큰");
+  await expect(page.locator("#radarAiResult")).not.toContainText("생성형 AI");
   expect(errors).toEqual([]);
 });

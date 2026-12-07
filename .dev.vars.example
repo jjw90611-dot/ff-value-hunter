@@ -9,7 +9,8 @@ ECOS_API_KEY=
 # If set, the browser must send the same value in x-app-key.
 APP_ACCESS_KEY=
 
-# Optional AI STOCK RADAR deep analysis. Both are required for AI calls.
+# Optional generative AI enhancement. The three expert views work with existing KIS keys.
+# If all OpenAI fields and APP_ACCESS_KEY are already configured, reuse that model.
 # Use a Responses API model supporting Structured Outputs available to your account.
 OPENAI_API_KEY=
 OPENAI_MODEL=

@@ -58,10 +58,54 @@ test("JSON bodies have content-type and size limits", async () => {
   const huge = req("/ai", { x: "x".repeat(5000) });
   assert.equal((await handleRadar(huge, env, services())).status, 413);
 });
-test("AI requires server configuration and private access before any paid request", async () => {
-  assert.equal((await handleRadar(req("/ai", { code: "005930", role: "flow" }), env, services())).status, 503);
-  const configured = { ...env, OPENAI_API_KEY: "fake-key", OPENAI_MODEL: "test-model" };
-  assert.equal((await handleRadar(req("/ai", { code: "005930", role: "flow" }), configured, services())).status, 503);
+test("three experts reuse existing KIS credentials without an OpenAI key or paid requests", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("Unexpected external model request"); };
+  try {
+    for (const role of ["flow", "technical", "business"]) {
+      const result = await handleRadar(req("/ai", { code: "005930", role }), env, services());
+      assert.equal(result.status, 200);
+      const { analysis } = await result.json();
+      assert.equal(analysis.provider, "kis"); assert.equal(analysis.method, "rules");
+      assert.equal(analysis.model, null); assert.equal(analysis.usage, null);
+      validateReport(analysis.report, analysis.facts);
+    }
+    const configured = { ...env, OPENAI_API_KEY: "fake-key", OPENAI_MODEL: "test-model" };
+    assert.equal((await handleRadar(req("/ai", { code: "005930", role: "flow" }), configured, services())).status, 200);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("expert readiness follows existing KIS connection while identifying the actual analysis mode", async () => {
+  const kis = await (await handleRadar(req("/status"), env, services())).json();
+  assert.equal(kis.analysisAvailable, true); assert.equal(kis.analysisMode, "kis-rules"); assert.equal(kis.ai, false);
+  const llm = await (await handleRadar(req("/status"), { ...env, APP_ACCESS_KEY: "test", OPENAI_API_KEY: "test", OPENAI_MODEL: "model" }, services())).json();
+  assert.equal(llm.analysisMode, "openai"); assert.equal(llm.ai, true);
+  const missing = await (await handleRadar(req("/status"), { KIS_APP_KEY: " ", KIS_APP_SECRET: " " }, services())).json();
+  assert.equal(missing.analysisAvailable, false);
+  assert.equal((await handleRadar(req("/ai", { code: "005930", role: "flow" }), {}, services())).status, 503);
+  assert.equal((await handleRadar(req("/ai", { code: "005930", role: "invalid" }), env, services())).status, 400);
+});
+
+test("KIS stock identity supplies the name for news queries when price has no name", async () => {
+  const s = services(); let queriedName;
+  s.kisCurrentPrice = async () => ({ output: { stck_prpr: "12000" } });
+  s.kisSearchStockInfo = async () => ({ output: { prdt_abrv_name: "실제 조회 기업" } });
+  s.fetchNewsRisk = async name => { queriedName = name; return { available: true, headlines: [] }; };
+  const isolated = { ...env, KIS_APP_KEY: "identity-test" };
+  const result = await handleRadar(req("/ai", { code: "005930", role: "business" }), isolated, s);
+  assert.equal(result.status, 200); assert.equal(queriedName, "실제 조회 기업");
+});
+
+test("business reports sort financial periods and preserve missing earnings as unknown", async () => {
+  const s = services();
+  s.kisIncomeStatement = async () => ({ output: [
+    { stac_yymm: "202312", bsop_prfi: "" }, { stac_yymm: "202412", bsop_prfi: "10", sale_account: "1,000" }, { stac_yymm: "202512", bsop_prfi: "20" },
+  ] });
+  const isolated = { ...env, KIS_APP_KEY: "financial-test" };
+  const data = await (await handleRadar(req("/ai", { code: "005930", role: "business" }), isolated, s)).json();
+  const facts = data.analysis.facts.filter(f => f.id.startsWith("financial"));
+  assert.equal(facts[0].value.period, "202512"); assert.equal(facts[1].value.revenue, 1000); assert.equal(facts[2].value.operatingIncome, null);
+  assert.ok(data.analysis.report.observations.some(n => n.text.includes("이전 조회 기간보다 큽니다")));
 });
 test("AI response validation rejects fabricated evidence, numeric targets, and malformed responses", () => {
   const valid = { stance: "관찰", observations: [{ text: "관찰 가능한 수급입니다.", evidenceIds: ["foreign5"] }], risks: [], checks: ["공시를 확인하세요."] };

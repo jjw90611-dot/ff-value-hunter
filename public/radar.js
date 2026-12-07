@@ -69,7 +69,7 @@ $("radarPanel").innerHTML = `
           <div class="r-chart-head"><b>완료 일봉 · 수정주가</b><label><input type="checkbox" id="radarShowMa" checked> 이동평균선</label><span class="r-chart-legend">MA20 <i></i> MA60 <i></i></span></div>
           <div id="radarChart" class="r-chart"></div>
           <div class="r-analysis-grid"><div class="r-card"><h3>점수 구성과 위험</h3><div id="radarBreakdown"></div></div><div class="r-card"><h3>외국인·기관 수급 추이</h3><div id="radarFlowChart"></div><p class="r-footnote">수량 기준 · 일봉 날짜에 맞춘 KIS 잠정치 · 공란은 미확인</p></div></div>
-          <div class="r-section-head r-ai-head"><div><h3>AI 전문가 3인 분석</h3><p id="radarAiHint">서버에서 확인한 근거를 역할별로 분석합니다. 버튼 실행 시 OpenAI 사용료가 발생할 수 있습니다.</p></div><div class="r-inline"><button id="radarContext" class="r-button">실적·위험 뉴스·공시 조회</button><button id="radarAi" class="r-button r-button-primary">AI 심층 분석</button></div></div>
+          <div class="r-section-head r-ai-head"><div><h3>전문가 3인 분석</h3><p id="radarAiHint">기존 KIS 데이터를 수급·차트·기업 관점에서 분석합니다. 추가 API 설정 없이 사용할 수 있습니다.</p></div><div class="r-inline"><button id="radarContext" class="r-button">실적·위험 뉴스·공시 조회</button><button id="radarAi" class="r-button r-button-primary" disabled>전문가 3인 분석</button></div></div>
           <div id="radarContextResult"></div><div id="radarAiResult" class="r-ai-grid"></div>
         </section>
 
@@ -86,7 +86,7 @@ $("radarPanel").innerHTML = `
           <div class="r-settings-grid"><div class="r-card"><h3>테마 구성 관리</h3><p>첨부 ZIP의 수동 분류를 초기값으로 사용합니다. 사업 연관성을 재확인해 편집하세요. 한 종목을 여러 테마에 넣을 수 있습니다.</p><p id="radarMappingInfo"></p><div class="r-inline"><label class="r-button r-file-label">CSV 불러오기<input id="radarImport" type="file" accept=".csv,text/csv" hidden></label><button id="radarMappingExport" class="r-button">구성 CSV 저장</button><button id="radarMappingReset" class="r-button r-button-quiet">기본 구성 복원</button></div><small>헤더: code,name,theme · 종목코드는 6자리 유지 · 수정본은 이 브라우저에 저장</small></div>
           <div class="r-card"><h3>자동 재스캔</h3><p>이 페이지가 열려 있을 때만 실행합니다. 브라우저를 닫거나 PC를 끄면 멈춥니다. 평일 09:05~15:40 KST에 실행하며 휴장일은 별도 판별하지 않습니다.</p><div class="r-inline"><label class="r-field">간격<select id="radarMonitorInterval"><option value="15">15분</option><option value="30" selected>30분</option><option value="60">60분</option></select></label><button id="radarMonitorToggle" class="r-button">자동 재스캔 시작</button></div><p id="radarMonitorStatus">중지됨 · 서버 예약 작업과 텔레그램 발송은 연결하지 않았습니다.</p></div>
           <div class="r-card"><h3>API 연결 상태</h3><div id="radarConfig">연결 상태 확인 전입니다.</div><button id="radarStatusRefresh" class="r-button">상태 다시 확인</button></div>
-          <div class="r-card"><h3>해석 기준</h3><ul class="r-notes"><li>당일 일봉은 장 마감 이후에도 다음 한국 날짜부터 분석에 포함합니다.</li><li>스캔 범위 밖 종목과 미등록 테마는 평가하지 않습니다. 유동성 상위 선정에는 현재 시점 편향이 있습니다.</li><li>수급은 주 단위입니다. 거래대금을 종가×거래량으로 대체하지 않습니다.</li><li>필수 항목이 없으면 점수를 환산하지 않고 부분 분석으로 표시합니다.</li><li>관심 종목·테마 구성·최근 결과는 이 브라우저에만 저장합니다.</li><li>AI는 선택 기능이며 점수 계산에는 사용하지 않습니다.</li></ul><a class="r-doc-link" href="/radar-guide.html" target="_blank" rel="noopener">사용 방법과 점수 산식</a></div></div>
+          <div class="r-card"><h3>해석 기준</h3><ul class="r-notes"><li>당일 일봉은 장 마감 이후에도 다음 한국 날짜부터 분석에 포함합니다.</li><li>스캔 범위 밖 종목과 미등록 테마는 평가하지 않습니다. 유동성 상위 선정에는 현재 시점 편향이 있습니다.</li><li>수급은 주 단위입니다. 거래대금을 종가×거래량으로 대체하지 않습니다.</li><li>필수 항목이 없으면 점수를 환산하지 않고 부분 분석으로 표시합니다.</li><li>관심 종목·테마 구성·최근 결과는 이 브라우저에만 저장합니다.</li><li>전문가 분석은 연결된 API 데이터를 해석하며 점수 계산에는 사용하지 않습니다. 규칙 분석과 생성형 AI를 구분해 표시합니다.</li></ul><a class="r-doc-link" href="/radar-guide.html" target="_blank" rel="noopener">사용 방법과 점수 산식</a></div></div>
         </section>
         <p class="r-bottom-note">투자 판단을 돕는 관찰 도구입니다. 점수는 미래 수익률이나 주가 상승을 보장하지 않습니다.</p>
       </div>
@@ -104,6 +104,8 @@ async function api(path, payload) {
 }
 function message(text, error = false) { $("radarMessage").textContent = text; $("radarMessage").hidden = !text; $("radarMessage").classList.toggle("r-message-error", error); }
 function save(key, value) { if (!storage.set(key, value)) message("브라우저 저장공간을 사용할 수 없습니다. 현재 화면에서는 계속 사용할 수 있습니다."); }
+function analysisReady() { return Boolean(state.status?.analysisAvailable ?? state.status?.kis); }
+function analysisButtonText() { return state.status?.ai ? "AI 전문가 3인 분석" : "전문가 3인 분석"; }
 function showTab(tab, updateHash = true) {
   const radar = tab === "radar";
   $("valuePanel").hidden = radar; $("radarPanel").hidden = !radar;
@@ -147,11 +149,12 @@ async function initialize() {
 async function refreshStatus() {
   try {
     state.status = await api("/status");
-    $("radarConfig").innerHTML = `<p>KIS <b class="${state.status.kis ? "r-ok" : "r-down"}">${state.status.kis ? "설정됨" : "미설정"}</b></p><p>AI <b>${state.status.ai ? escape(state.status.model) : "미설정"}</b></p><p>DART <b>${state.status.dart ? "설정됨" : "미설정"}</b></p><small>AI 추가 설정: OPENAI_API_KEY · OPENAI_MODEL · APP_ACCESS_KEY. 설정 여부는 실계정 통신 성공을 의미하지 않습니다.</small>`;
-    $("radarAi").disabled = !state.status.ai;
+    const label = state.status.analysisLabel || (state.status.ai ? "연결된 OpenAI 모델 · KIS 데이터" : "기존 KIS 데이터 · 규칙 기반 분석");
+    $("radarConfig").innerHTML = `<p>KIS <b class="${state.status.kis ? "r-ok" : "r-down"}">${state.status.kis ? "설정됨" : "미설정"}</b></p><p>전문가 분석 <b>${analysisReady() ? escape(label) : "KIS 연결 필요"}</b></p>${state.status.ai ? `<p>연결된 AI 모델 <b>${escape(state.status.model)}</b></p>` : ""}<p>DART <b>${state.status.dart ? "설정됨" : "미설정"}</b></p><small>전문가 분석은 기존 KIS 연결을 재사용합니다. 설정 여부는 실계정 통신 성공을 의미하지 않습니다.</small>`;
+    $("radarAi").disabled = !analysisReady(); $("radarAi").textContent = analysisButtonText();
     if (!state.status.kis) message("기존 KIS_APP_KEY / KIS_APP_SECRET 설정을 확인하세요. 실제 데이터 연결 전에는 수치를 표시하지 않습니다.", true);
-    if (!state.status.ai) $("radarAiHint").textContent = "AI 사용 시 서버의 OPENAI_API_KEY · OPENAI_MODEL · APP_ACCESS_KEY가 필요합니다. KIS 스캔과 차트는 별도로 사용할 수 있습니다.";
-  } catch (error) { message(error.message, true); $("radarConfig").textContent = error.message; }
+    $("radarAiHint").textContent = state.status.ai ? "연결된 OpenAI 모델이 기존 KIS 데이터를 역할별로 해석합니다. 실행 시 해당 API 사용료가 발생할 수 있습니다." : "기존 KIS 데이터를 수급·차트·기업 관점에서 규칙 기반으로 분석합니다. 추가 API 설정 없이 사용할 수 있으며, 생성형 AI 응답과 구분됩니다.";
+  } catch (error) { state.status = null; $("radarAi").disabled = true; message(error.message, true); $("radarConfig").textContent = error.message; }
 }
 async function refreshMarket() {
   $("radarMarketRefresh").disabled = true;
@@ -299,7 +302,7 @@ async function selectStock(code) {
   $("radarDetailStats").innerHTML = [["완료 일봉 종가", `${format(stock.close)}원`], ["조회 시점 현재가", `${format(stock.currentPrice)}원`], ["5거래일 등락률", signed(stock.return5)], ["RSI14", format(stock.technical.rsi, 1)], ["외국인 / 기관 20일 (주)", `${signed(stock.flow.foreign20, "")} / ${signed(stock.flow.institution20, "")}`]].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("");
   $("radarBreakdown").innerHTML = Object.entries(stock.parts).map(([key, val]) => `<div class="r-score-part"><span>${{ flow: "수급", trading: "거래", technical: "기술", theme: "테마" }[key]}</span><b>${format(val, 1)} / ${{ flow: 30, trading: 25, technical: 25, theme: 20 }[key]}</b></div>`).join("") + `<div class="r-score-part"><span>위험감점</span><b>−${stock.penalty}</b></div><p class="r-footnote">${escape([...stock.risks, ...stock.issues, ...(stock.sourceErrors || []), ...(stock.parts.theme === null ? ["동일 기준일의 테마 비교자료 부족"] : [])].join(" · ") || "수치 기반 위험 신호 미감지 · 공시·재무 위험은 별도 확인" )}</p>`;
   $("radarBtCode").value = code; $("radarAiResult").innerHTML = ""; $("radarContextResult").innerHTML = "";
-  $("radarAi").disabled = !state.status?.ai; $("radarAi").textContent = "AI 심층 분석"; $("radarContext").disabled = false;
+  $("radarAi").disabled = !analysisReady(); $("radarAi").textContent = analysisButtonText(); $("radarContext").disabled = false;
   renderChart(); renderFlows(stock); renderTable();
   $("radarDetail").scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -350,13 +353,15 @@ async function runAi() {
       state.reports.push(analysis);
       const facts = new Map(analysis.facts.map(f => [f.id, f]));
       const notes = list => list.map(note => `<li>${escape(note.text)}<small>${note.evidenceIds.map(id => { const fact = facts.get(id); return fact ? `${escape(fact.label)}: ${escape(typeof fact.value === "object" ? JSON.stringify(fact.value) : fact.value)}${escape(fact.unit || "")}` : "근거 없음"; }).join(" · ")}</small></li>`).join("");
-      $(`radarAi-${role}`).innerHTML = `<h3>${escape(analysis.title)}</h3><span class="r-tag">${escape(analysis.report.stance)}</span><h4>관찰 근거</h4><ul>${notes(analysis.report.observations)}</ul><h4>위험</h4><ul>${notes(analysis.report.risks)}</ul><h4>추가 확인</h4><ul>${analysis.report.checks.map(c => `<li>${escape(c)}</li>`).join("")}</ul><p class="r-footnote">${escape(analysis.model)} · 기준 ${date(analysis.asOf)} · 입력 ${format(analysis.usage?.input_tokens)} / 출력 ${format(analysis.usage?.output_tokens)} 토큰<br>${escape(analysis.missing.join(" · "))}</p>`;
+      const method = analysis.method === "rules" ? "KIS 데이터 · 규칙 기반 분석" : `${escape(analysis.model)} · 생성형 AI`;
+      const usage = analysis.usage ? ` · 입력 ${format(analysis.usage.input_tokens)} / 출력 ${format(analysis.usage.output_tokens)} 토큰` : "";
+      $(`radarAi-${role}`).innerHTML = `<h3>${escape(analysis.title)}</h3><span class="r-tag">${escape(analysis.report.stance)}</span><h4>관찰 근거</h4><ul>${notes(analysis.report.observations)}</ul><h4>위험</h4><ul>${notes(analysis.report.risks)}</ul><h4>추가 확인</h4><ul>${analysis.report.checks.map(c => `<li>${escape(c)}</li>`).join("")}</ul><p class="r-footnote">${method} · 기준 ${date(analysis.asOf)}${usage}<br>${escape(analysis.missing.join(" · "))}</p>`;
     } catch (error) { if (seq === state.aiSeq) $(`radarAi-${role}`).innerHTML += `<p class="r-down">${escape(error.message)}</p>`; }
-    if (role !== "business" && seq === state.aiSeq) await new Promise(resolve => setTimeout(resolve, 2000));
+    if (role !== "business" && state.status?.ai && seq === state.aiSeq) await new Promise(resolve => setTimeout(resolve, 2000));
   }
   if (seq === state.aiSeq) {
-    $("radarAi").disabled = !state.status?.ai; $("radarAi").textContent = "AI 심층 분석";
-    if (state.reports.length) $("radarAiResult").insertAdjacentHTML("beforeend", `<div class="r-ai-summary"><b>관점별 결과</b><p>${state.reports.map(r => `${escape(r.title)}: ${escape(r.report.stance)}`).join(" · ")}</p><small>독립적인 역할별 요청 결과입니다. 서로 다른 관점의 불일치는 추가 확인 대상으로 남깁니다.</small></div>`);
+    $("radarAi").disabled = !analysisReady(); $("radarAi").textContent = analysisButtonText();
+    if (state.reports.length) $("radarAiResult").insertAdjacentHTML("beforeend", `<div class="r-ai-summary"><b>관점별 결과</b><p>${state.reports.map(r => `${escape(r.title)}: ${escape(r.report.stance)}`).join(" · ")}</p><small>역할별로 같은 원자료를 해석한 결과입니다. 서로 다른 관점의 불일치는 추가 확인 대상으로 남깁니다.</small></div>`);
   }
 }
 

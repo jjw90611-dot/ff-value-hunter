@@ -50,7 +50,7 @@ export default {
 
       if (url.pathname.startsWith("/api/radar/")) {
         return handleRadar(request, env, {
-          kisGet, kisCurrentPrice, kisDailyChart, kisInvestor, kisIncomeStatement,
+          kisGet, kisCurrentPrice, kisDailyChart, kisInvestor, kisIncomeStatement, kisSearchStockInfo,
           dartDisclosureRisk, fetchNewsRisk, requireEnv, normalizeCode,
         });
       }
