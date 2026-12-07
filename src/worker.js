@@ -1,3 +1,5 @@
+import { handleRadar } from "./radar.js";
+
 const KIS_BASE = "https://openapi.koreainvestment.com:9443";
 const DART_BASE = "https://opendart.fss.or.kr/api";
 const KRX_BASE = "https://data-dbg.krx.co.kr/svc/apis";
@@ -45,6 +47,13 @@ export default {
       }
 
       assertAccess(request, env);
+
+      if (url.pathname.startsWith("/api/radar/")) {
+        return handleRadar(request, env, {
+          kisGet, kisCurrentPrice, kisDailyChart, kisInvestor, kisIncomeStatement,
+          dartDisclosureRisk, fetchNewsRisk, requireEnv, normalizeCode,
+        });
+      }
 
       if (url.pathname === "/api/config-status") {
         const configured = {

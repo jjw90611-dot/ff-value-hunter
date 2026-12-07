@@ -4,6 +4,46 @@
 
 > 자동 매수/매도 기능은 없으며 주문 API를 사용하지 않습니다.
 
+## AI STOCK RADAR 추가 탭
+
+상단 **FF Value Hunter / AI STOCK RADAR** 탭으로 기존 가치투자 분석과 새 테마·수급 분석을 전환합니다. 기존 KIS 인증·토큰 캐시·호출 간격·재시도와 `APP_ACCESS_KEY`를 재사용하며 Worker 배포 구성을 유지합니다. 별도 Python 서버나 DB를 설치할 필요가 없습니다.
+
+- 기본 테마 8개 / 종목 25개: 첨부 `stock_radar.zip`의 CSV를 초기 구성으로 사용합니다. 수동 분류이므로 실제 사업 연관성 확인이 필요합니다.
+- 스캔: 등록 테마, KIS 거래대금 상위 최대 30종목, 두 범위 합집합, 관심 종목. 전수검색이 아니며 1회 최대 80종목입니다.
+- 시장지수, 테마 순위, 선도·수급 초기·후발·위험 관찰 분류, 완료 일봉 캔들, 이동평균, RSI/MACD, 외국인·기관·개인 일별 수급을 계산합니다.
+- 수급 30 + 거래 25 + 기술 25 + 테마 20 − 위험감점으로 독립적인 레이더 점수를 계산합니다. 기존 FF 가치점수와 다르며 기업·뉴스 점수는 포함하지 않습니다. 필수 자료 부족 시 부분 분석으로 표시합니다.
+- 관심 종목, 테마 CSV 가져오기/내보내기, 필터·정렬·결과 CSV, 다크/라이트 모드, 모바일 화면, FF 기업 상세검증 연결을 제공합니다.
+- 선택적 AI: 수급·차트·기업 세 역할에 독립 요청합니다. `OPENAI_API_KEY`, `OPENAI_MODEL`, `APP_ACCESS_KEY`를 서버에 설정한 경우에만 실행됩니다. 모델은 Responses API와 Structured Outputs를 지원해야 합니다. 모델명은 자동 선택하지 않습니다.
+- 백테스트: 실제 KIS 수정주가 일봉, 전일 MA20/60·거래량 신호 → 다음 거래일 시가 체결, 왕복 비용과 최대 낙폭. 최근 최대 약 200일 중 준비 구간 61일 이후를 검증하는 단일 종목 가격·거래량 전략입니다.
+- 자동 재스캔은 브라우저가 열려 있을 때만 실행합니다. 서버 예약 작업·텔레그램 발송·영구 DB·다중 기기 동기화·과거 테마/수급 패널 백테스트는 이번 추가 탭에 포함하지 않습니다.
+
+전체 사용 방법·점수 산식·제한은 [레이더 사용 안내](public/radar-guide.html), 구현 및 검증 기록은 [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md)를 참고하세요.
+
+### 로컬 실행 / 검증
+
+```powershell
+npm ci
+Copy-Item .dev.vars.example .dev.vars # 최초 1회만. 기존 .dev.vars가 있으면 복사하지 마세요.
+# .dev.vars에 기존 KIS_APP_KEY / KIS_APP_SECRET / APP_ACCESS_KEY 설정
+npm run dev
+# 표시된 로컬 주소에서 /#radar 접속
+```
+
+```powershell
+npm test
+npm run test:browser # 기본은 설치된 Microsoft Edge. PLAYWRIGHT_CHANNEL로 변경 가능
+npm run dry-run
+```
+
+`npm run deploy`는 기존 Cloudflare Worker 배포 명령입니다. 새 바인딩·DB·스케줄 등록은 필요하지 않습니다. 로컬 검증과 실제 배포는 별개이며 현재 작업에서 실계정 API 연결·운영 배포를 수행하지 않았습니다. API 키는 `.dev.vars` 또는 Cloudflare Secrets에만 입력하고 Git에 올리지 마세요.
+
+### 확인한 공식 API 자료
+
+- [KIS 투자자 수급 필드](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_investor/chk_inquire_investor.py)
+- [KIS 일봉·수정주가·최대 100행 응답](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_daily_itemchartprice/inquire_daily_itemchartprice.py)
+- [KIS 거래량/거래금액 순위](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/volume_rank/volume_rank.py)
+- [KIS 시장지수](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_index_price/inquire_index_price.py)
+- [OpenAI Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses)
 
 ## v1.1 보완 사항
 

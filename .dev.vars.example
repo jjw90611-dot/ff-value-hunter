@@ -8,3 +8,8 @@ ECOS_API_KEY=
 # Strongly recommended for a personal/private analyzer.
 # If set, the browser must send the same value in x-app-key.
 APP_ACCESS_KEY=
+
+# Optional AI STOCK RADAR deep analysis. Both are required for AI calls.
+# Use a Responses API model supporting Structured Outputs available to your account.
+OPENAI_API_KEY=
+OPENAI_MODEL=

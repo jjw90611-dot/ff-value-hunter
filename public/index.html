@@ -8,6 +8,7 @@
   <title>FF Value Hunter · 저평가 우량주 스캐너</title>
   <link rel="stylesheet" href="https://hangeul.pstatic.net/hangeul_static/css/nanum-barun-gothic.css" />
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/radar.css" />
 </head>
 <body>
   <div class="page-glow page-glow-a"></div>
@@ -26,6 +27,25 @@
       </div>
     </nav>
 
+    <div class="workspace-tabs" role="tablist" aria-label="분석 도구 선택">
+      <button id="valueTab" role="tab" aria-selected="true" aria-controls="valuePanel" tabindex="0">FF Value Hunter <small>가치투자 · 기업 검증</small></button>
+      <button id="radarTab" role="tab" aria-selected="false" aria-controls="radarPanel" tabindex="-1">AI STOCK RADAR <small>테마 · 수급 · 모멘텀</small></button>
+    </div>
+    <details class="access-drawer">
+      <summary><span><i class="access-dot"></i> 개인 접속키 설정</span><small>처음 한 번만 설정</small></summary>
+      <div class="access-body">
+        <div>
+          <b>Cloudflare APP_ACCESS_KEY</b>
+          <p>키는 현재 브라우저 세션에만 저장됩니다.</p>
+        </div>
+        <div class="access-row">
+          <input id="accessKey" type="password" placeholder="APP_ACCESS_KEY" autocomplete="off" />
+          <button id="saveAccess" class="soft-button">적용</button>
+        </div>
+        <div id="accessMsg" class="small muted"></div>
+      </div>
+    </details>
+    <div id="valuePanel" role="tabpanel" aria-labelledby="valueTab">
     <header class="hero" id="top">
       <div class="hero-copy">
         <div class="eyebrow"><span></span> FIVE-FINGER VALUE INVESTING</div>
@@ -78,20 +98,7 @@
       <div class="guide-block"><span class="guide-no">04</span><div><b>선택 기업 검증</b><small>수급·재무·가격·Npay 차트</small></div><i>✓</i></div>
     </section>
 
-    <details class="access-drawer">
-      <summary><span><i class="access-dot"></i> 개인 접속키 설정</span><small>처음 한 번만 설정</small></summary>
-      <div class="access-body">
-        <div>
-          <b>Cloudflare APP_ACCESS_KEY</b>
-          <p>키는 현재 브라우저 세션에만 저장됩니다.</p>
-        </div>
-        <div class="access-row">
-          <input id="accessKey" type="password" placeholder="APP_ACCESS_KEY" autocomplete="off" />
-          <button id="saveAccess" class="soft-button">적용</button>
-        </div>
-        <div id="accessMsg" class="small muted"></div>
-      </div>
-    </details>
+
 
     <section class="step-section" id="step1">
       <div class="step-heading">
@@ -290,11 +297,14 @@
       </div>
     </details>
 
+    </div>
+    <section id="radarPanel" role="tabpanel" aria-labelledby="radarTab" hidden></section>
     <footer>
       <div class="brand footer-brand"><span class="brand-mark">FF</span><span class="brand-copy"><b>Value Hunter</b><small>산업 → 기업 → Evidence Gate → 기업 검증</small></span></div>
       <p>기업 선별을 돕는 개인용 가치투자 도구 · 자동주문 기능 없음 · 시장 데이터 일부는 KRX 통계정보 활용 · v1.1</p>
     </footer>
   </main>
   <script src="/app.js" type="module"></script>
+  <script src="/radar.js" type="module"></script>
 </body>
 </html>

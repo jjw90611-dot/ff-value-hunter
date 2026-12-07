@@ -43,7 +43,8 @@ $("saveAccess").addEventListener("click", () => {
   accessMsg.textContent = value
     ? "접속키를 현재 브라우저 세션에 적용했습니다. 산업 목록을 불러옵니다."
     : "접속키를 비웠습니다.";
-  if (value && sectorState.sectors.length === 0) setTimeout(() => loadSectorList(), 120);
+  if (value && sectorState.sectors.length === 0 && !document.getElementById("valuePanel")?.hidden) setTimeout(() => loadSectorList(), 120);
+  window.dispatchEvent(new Event("ff:access-changed"));
 });
 
 accessKey.addEventListener("keydown", (event) => {
@@ -206,6 +207,7 @@ function initializeStockSearch() {
   });
 
   document.addEventListener("keydown", (event) => {
+    if (document.getElementById("valuePanel")?.hidden) return;
     const hotkey = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k";
     if (!hotkey) return;
     event.preventDefault();
@@ -213,6 +215,14 @@ function initializeStockSearch() {
     stockSearchInput.select();
   });
 }
+
+window.addEventListener("radar:open-value-stock", (event) => {
+  const stock = event.detail;
+  if (!stock || !/^\d{6}$/.test(stock.code)) return;
+  setSelectedStock(stock);
+  document.querySelector("#step4")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  $("analyze")?.click();
+});
 
 function clearSelectedStockSelection() {
   stockCodeInput.value = "";
@@ -1348,7 +1358,7 @@ function sleep(ms) {
 
 // 접속키가 세션에 남아 있으면 진입 즉시 산업 목록부터 보여줍니다.
 if (accessKey.value.trim()) {
-  setTimeout(() => loadSectorList(), 250);
+  setTimeout(() => { if (!document.getElementById("valuePanel")?.hidden) loadSectorList(); }, 250);
 }
 
 function setCard(id, state, text) {
