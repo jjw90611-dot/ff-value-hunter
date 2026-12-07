@@ -184,6 +184,16 @@
 .r-bottom-note { margin-top: 35px !important; padding-top: 20px; border-top: 1px solid var(--r-line); font-size: .75rem; }
 .r-message { padding: 14px 18px; background: var(--r-panel-alt); border: 1px solid var(--r-line); border-radius: 10px; margin-bottom: 22px; font-size: .875rem; overflow-wrap: anywhere; }
 .r-message-error { border-color: #ff7c8855; }
+.r-market-entry { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 22px; border: 1px solid #5fd6b055; background: linear-gradient(110deg,#277e6724,transparent),var(--r-panel); border-radius: 13px; margin-bottom: 28px; }
+.r-market-entry p { font-size: .875rem; margin-top: 6px; }
+.r-screen-form { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; margin-top: 24px; align-items: end; }
+.r-screen-checkbox { display: flex; align-items: center; gap: 9px; font-size: .875rem; min-height: 44px; }
+.r-screen-speed { display: flex; flex-direction: column; gap: 5px; padding: 20px 0; color: var(--r-accent); font-size: .875rem; }
+.r-screen-speed span { color: var(--r-muted); font-size: .75rem; }
+.r-screen-table { margin-top: 20px; }
+.r-screen-pagination { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; color: var(--r-muted); font-size: .875rem; margin: 16px 0; }
+.r-screen-evidence { padding: 20px; white-space: normal; text-align: left; }
+.r-screen-evidence > table { margin-top: 12px !important; }
 @media (max-width: 1150px) {
   .r-layout { grid-template-columns: 160px minmax(0,1fr); }
   .r-content { padding: 24px; }
@@ -192,6 +202,7 @@
   .r-ai-grid, .r-context-grid { grid-template-columns: 1fr; }
   .r-ai-head { flex-direction: column; }
   .r-market-grid strong { font-size: 1.6rem; }
+  .r-market-entry { flex-direction: column; align-items: flex-start; }
   .r-table-tools { flex-wrap: wrap; }
   .r-search { flex-basis: 100%; }
   .r-table-tools > .r-field { flex: 1; }
@@ -220,6 +231,9 @@
   .r-brand p { font-size: .75rem; }
   .r-header-tools .r-icon-button { padding: 7px 8px; font-size: .75rem !important; }
   .r-content { padding: 22px 14px; }
+  .r-screen-form { grid-template-columns: 1fr 1fr; gap: 12px; }
+  .r-market-entry { padding: 18px; }
+  .r-market-entry .r-button { white-space: normal; width: 100%; }
   .radar-app h2 { font-size: 1.2rem; }
   .r-title-row, .r-section-head { align-items: flex-start; flex-wrap: wrap; }
   .r-title-row p, .r-section-head p { font-size: .875rem; }

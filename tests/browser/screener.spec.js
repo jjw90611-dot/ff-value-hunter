@@ -1,0 +1,76 @@
+import { test, expect } from "@playwright/test";
+import { handleScreener } from "../../src/screener.js";
+import { screenerServices } from "../screener-fixtures.js";
+
+async function setup(page, name, delay = 0) {
+  const errors = [], requests = [], services = screenerServices();
+  page.on("pageerror", e => errors.push(e.message));
+  services.loadStockUniverse = async market => Array.from({ length: 60 }, (_, i) => ({ code: String((market === "K" ? 100000 : 200000) + i), name: `${market === "K" ? "코스피" : "코스닥"} 테스트${i}`, marketCap: 1000 - i, flags: {} }));
+  services.kisCurrentPrice = async (_env, code) => ({ output: { stac_month: "12", stck_prpr: String(10000 + (+code % 60) * 100), w52_hgpr: "20000", w52_lwpr: "10000" } });
+  services.kisInvestor = async (_env, code) => ({ output: Array.from({ length: 20 }, (_, i) => ({ stck_bsop_date: `202611${String(30 - i).padStart(2, "0")}`, frgn_ntby_qty: code })) });
+  const env = { KIS_APP_KEY: `browser-screen-${name}`, KIS_APP_SECRET: "fixture-secret" };
+  await page.route("**/api/radar/status", route => route.fulfill({ json: { ok: true, kis: true, ai: false, dart: false } }));
+  await page.route("**/api/radar/market", route => route.fulfill({ json: { ok: true, markets: [], errors: [], fetchedAt: new Date().toISOString() } }));
+  await page.route("**/api/screener/**", async route => {
+    const r = route.request(); requests.push(r.url());
+    if (delay && r.method() === "POST") await new Promise(resolve => setTimeout(resolve, delay));
+    const response = await handleScreener(new Request(r.url(), { method: r.method(), headers: r.headers(), ...(r.postData() ? { body: r.postData() } : {}) }), env, services);
+    await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
+  });
+  await page.goto("/#radar"); await page.locator("#radarOpenScreener").click();
+  await expect(page.locator("#screenRun")).toBeEnabled();
+  return { errors, requests, services };
+}
+
+test("whole market has no 25-stock cap, filters, ranks, paginates and exports all matching companies", async ({ page }) => {
+  const { errors, requests } = await setup(page, "complete");
+  await page.locator("#screenUniverse").click(); await expect(page.locator("#screenCoverage")).toContainText("전체 목록 120종목");
+  await page.locator("#screenRun").click(); await expect(page.locator("#screenProgressText")).toContainText("조회 종료", { timeout: 30000 });
+  await expect(page.locator("#screenPageInfo")).toContainText("120종목");
+  await expect(page.locator("#screenRows > tr")).toHaveCount(100);
+  await page.locator("#screenNext").click(); await expect(page.locator("#screenRows > tr")).toHaveCount(20);
+  await page.locator("#screenSort").selectOption("foreign");
+  await expect(page.locator("#screenRows > tr").first()).toContainText("200059");
+  await page.locator("#screenRows [data-screen-expand]").first().click(); await expect(page.locator(".r-screen-evidence")).toContainText("개별 분기로 환산");
+  const before = requests.length;
+  await page.locator("#screenDebt").fill("50"); await page.locator("#screenDebt").dispatchEvent("change");
+  await expect(page.locator("#screenPageInfo")).toContainText("0종목");
+  await page.locator("#screenDebt").fill("150"); await page.locator("#screenDebt").dispatchEvent("change");
+  await expect(page.locator("#screenPageInfo")).toContainText("120종목"); expect(requests.length).toBe(before);
+  const download = page.waitForEvent("download"); await page.locator("#screenExport").click(); expect((await download).suggestedFilename()).toBe("whole-market-screen.csv");
+  await page.locator("#screenConsecutive").selectOption("2"); await page.locator("#screenGrowthMode").selectOption("yoy");
+  await expect(page.locator("#screenPageInfo")).toContainText("120종목");
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.screenshot({ path: "test-results/full-market-desktop.png", fullPage: false });
+  expect(errors).toEqual([]);
+});
+
+test("stop, reload and resume restore browser data and only query unprocessed companies", async ({ page }) => {
+  const { errors, requests } = await setup(page, "resume", 80);
+  await page.locator("#screenRun").click();
+  await expect.poll(() => requests.filter(r => r.endsWith("/batch")).length).toBeGreaterThan(0);
+  await page.locator("#screenStop").click(); await expect(page.locator("#screenProgressText")).toContainText("중지됨");
+  await page.reload(); await page.locator("#radarOpenScreener").click();
+  await expect(page.locator("#screenRun")).toBeEnabled(); await expect(page.locator("#screenCoverage")).toContainText("전체 목록 120종목");
+  const previousCount = requests.filter(r => r.endsWith("/batch")).length;
+  await page.locator("#screenRun").click(); await expect(page.locator("#screenProgressText")).toContainText("조회 종료", { timeout: 20000 });
+  const resumedCount = requests.filter(r => r.endsWith("/batch")).length - previousCount;
+  expect(resumedCount).toBeLessThan(60); await expect(page.locator("#screenPageInfo")).toContainText("120종목");
+  expect(errors).toEqual([]);
+});
+
+test("full-market mobile layout and company handoff preserve original FF selection", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { errors } = await setup(page, "mobile");
+  await page.locator("#screenMarket").selectOption("KOSDAQ");
+  await page.locator("#screenRun").click(); await expect(page.locator("#screenProgressText")).toContainText("조회 종료");
+  await expect(page.locator("#screenPageInfo")).toContainText("60종목");
+  const dimensions = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth }));
+  expect(dimensions.document).toBeLessThanOrEqual(dimensions.viewport + 1);
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.screenshot({ path: "test-results/full-market-mobile.png", fullPage: false });
+  const code = await page.locator("[data-screen-company]").first().getAttribute("data-screen-company");
+  await page.locator("[data-screen-company]").first().click();
+  await expect(page.locator("#valuePanel")).toBeVisible(); await expect(page.locator("#stockCode")).toHaveValue(code);
+  expect(errors).toEqual([]);
+});

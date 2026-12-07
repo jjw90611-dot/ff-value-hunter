@@ -8,8 +8,9 @@
 
 상단 **FF Value Hunter / AI STOCK RADAR** 탭으로 기존 가치투자 분석과 새 테마·수급 분석을 전환합니다. 기존 KIS 인증·토큰 캐시·호출 간격·재시도와 `APP_ACCESS_KEY`를 재사용하며 Worker 배포 구성을 유지합니다. 별도 Python 서버나 DB를 설치할 필요가 없습니다.
 
+- **전체시장 기업 선별:** 레이더 왼쪽 메뉴에서 코스피·코스닥 전체 종목 목록을 불러와 분기 성장·유보율·부채비율로 선별합니다. 테마 25종목/스캔 80종목 제한을 적용하지 않습니다. 아래의 별도 사용 방법을 참고하세요.
 - 기본 테마 8개 / 종목 25개: 첨부 `stock_radar.zip`의 CSV를 초기 구성으로 사용합니다. 수동 분류이므로 실제 사업 연관성 확인이 필요합니다.
-- 스캔: 등록 테마, KIS 거래대금 상위 최대 30종목, 두 범위 합집합, 관심 종목. 전수검색이 아니며 1회 최대 80종목입니다.
+- 테마·수급 스캔: 등록 테마, KIS 거래대금 상위 최대 30종목, 두 범위 합집합, 관심 종목. 이 스캔은 전수검색이 아니며 1회 최대 80종목입니다.
 - 시장지수, 테마 순위, 선도·수급 초기·후발·위험 관찰 분류, 완료 일봉 캔들, 이동평균, RSI/MACD, 외국인·기관·개인 일별 수급을 계산합니다.
 - 수급 30 + 거래 25 + 기술 25 + 테마 20 − 위험감점으로 독립적인 레이더 점수를 계산합니다. 기존 FF 가치점수와 다르며 기업·뉴스 점수는 포함하지 않습니다. 필수 자료 부족 시 부분 분석으로 표시합니다.
 - 관심 종목, 테마 CSV 가져오기/내보내기, 필터·정렬·결과 CSV, 다크/라이트 모드, 모바일 화면, FF 기업 상세검증 연결을 제공합니다.
@@ -19,6 +20,18 @@
 - 자동 재스캔은 브라우저가 열려 있을 때만 실행합니다. 서버 예약 작업·텔레그램 발송·영구 DB·다중 기기 동기화·과거 테마/수급 패널 백테스트는 이번 추가 탭에 포함하지 않습니다.
 
 전체 사용 방법·점수 산식·제한은 [레이더 사용 안내](public/radar-guide.html), 구현 및 검증 기록은 [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md)를 참고하세요.
+
+### 코스피·코스닥 전체시장 기업 선별
+
+**AI STOCK RADAR → 전체시장 기업 선별 → 전체 목록 불러오기 → 전체 조건검색** 순서로 사용합니다. 목록 조회와 종목별 재무 조회를 분리해 대상 수와 진행률을 표시합니다.
+
+- 기본 조건은 매출액·영업이익 모두 **직전 분기 대비 3회 연속 증가**, 유보율 **1,000% 이상**, 부채비율 **150% 이하**, 최근 분기 영업흑자입니다. 모든 조건은 변경할 수 있으며 2회 연속 증가와 전년 동기 대비 비교도 지원합니다. QoQ 3회 비교에는 개별 4개 분기가 필요합니다.
+- KIS 분기 손익은 연간 누적 자료이므로 결산월과 직전 누적 값을 확인해 개별 분기로 환산합니다. 영업이익은 공식 `bsop_prti` 필드를 사용합니다. 금액·비교 분기·결산월이 없으면 통과시키지 않고 자료 부족으로 표시합니다. 기업명을 누르면 개별 분기 근거를 확인합니다.
+- KRX 키가 있으면 두 시장의 전체 주권 일별 목록을 사용하고, 조회할 수 없는 시장은 KIS 종목 마스터로 보완합니다. 기존 앱에서 지원하는 숫자 6자리 종목을 대상으로 하며 우선주가 포함될 수 있고 KIS 마스터의 ETF/ETN 분류는 제외합니다. 한 시장의 목록이 실패하면 부분 조회로 명시하며 25종목으로 대체하지 않습니다.
+- 재무비율 → 분기 성장 → 통과 기업 외국인 수급 순으로 조회하며 분기 실적과 함께 시세를 조회합니다. 재무 자료는 6시간, 시세·수급은 5분 서버 캐시를 사용합니다. KIS 요청 시작 간격은 200ms, 동시 통신은 최대 4개로 제한하고 기존 재시도를 유지합니다. 최초 전체 조회는 수 분 이상 걸릴 수 있으며 실계정 처리 시간은 검증하지 않았습니다.
+- 기본 정렬은 **52주 가격 범위에서 최저가에 가까운 순**이고 동일 위치이면 외국인 순매수가 많은 순입니다. 외국인 순매수 우선, 유보율, 부채비율 정렬로 전환할 수 있습니다. 외국인은 당일을 제외한 완료 1·5·20거래일 잠정 순매수 수량(주)을 사용하며 각 종목의 기준일을 표시합니다.
+- 52주 값이 없으면 250거래일·연중 고저가로 대체하지 않습니다. 재무 조건을 충족해도 시세·수급이 누락되면 빈 값으로 남기고 정렬의 마지막에 배치합니다.
+- 목록·자료·필터는 브라우저 IndexedDB에 저장해 중지 후 재개할 수 있습니다. 조건 변경은 저장 자료에 즉시 적용하고, 완화한 조건에서 추가 자료가 필요한 기업은 검색 버튼으로 이어서 수집합니다. 결과는 100개씩 표시하며 검색 결과 전체를 CSV로 내보냅니다. 최신 시세가 필요하면 **통과 기업 시세·수급 갱신**을 누릅니다.
 
 ### 로컬 실행 / 검증
 
@@ -44,6 +57,9 @@ npm run dry-run
 - [KIS 일봉·수정주가·최대 100행 응답](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_daily_itemchartprice/inquire_daily_itemchartprice.py)
 - [KIS 거래량/거래금액 순위](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/volume_rank/volume_rank.py)
 - [KIS 시장지수](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_index_price/inquire_index_price.py)
+- [KIS 분기 손익: 연단위 누적 및 영업이익 필드](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/finance_income_statement/chk_finance_income_statement.py)
+- [KIS 재무비율: 유보율·부채비율](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/finance_financial_ratio/chk_finance_financial_ratio.py)
+- [KIS 현재가: 52주 고저가·결산월](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_price/chk_inquire_price.py)
 - [OpenAI Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses)
 
 ## v1.1 보완 사항

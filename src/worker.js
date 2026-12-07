@@ -1,4 +1,6 @@
 import { handleRadar } from "./radar.js";
+import { handleScreener } from "./screener.js";
+import { createKisScheduler } from "./kis-scheduler.js";
 
 const KIS_BASE = "https://openapi.koreainvestment.com:9443";
 const DART_BASE = "https://opendart.fss.or.kr/api";
@@ -10,7 +12,6 @@ const UNIVERSE_CACHE_PREFIX = "https://ff-value-hunter-cache.local/stock-univers
 const SECTOR_TREND_CACHE_PREFIX = "https://ff-value-hunter-cache.local/sector-trend-v11/";
 const KRX_MARKET_CACHE_URL = "https://ff-value-hunter-cache.local/krx-market-v11";
 const KRX_FAILURE_CACHE_URL = "https://ff-value-hunter-cache.local/krx-failure-v11";
-const KIS_MIN_INTERVAL_MS = 450;
 const KIS_TOKEN_CACHE_URL = "https://ff-value-hunter-token-cache.local/kis-access-token-v3";
 const DART_CORP_CACHE_URL = "https://ff-value-hunter-cache.local/dart-corp-map-v11";
 
@@ -25,8 +26,7 @@ const REQUIRED_BINDINGS = [
 
 let kisTokenCache = null;
 let kisTokenPromise = null;
-let kisRequestChain = Promise.resolve();
-let kisLastRequestAt = 0;
+const kisSchedule = createKisScheduler({ interval: 200, concurrency: 4 });
 
 export default {
   async fetch(request, env) {
@@ -47,6 +47,13 @@ export default {
       }
 
       assertAccess(request, env);
+
+      if (url.pathname.startsWith("/api/screener/")) {
+        return handleScreener(request, env, {
+          requireEnv, normalizeCode, loadStockUniverse, findLatestKrxTradingDate, krxKospiDaily, krxKosdaqDaily,
+          kisFinancialRatio, kisIncomeStatement, kisCurrentPrice, kisInvestor, kisSearchStockInfo,
+        });
+      }
 
       if (url.pathname.startsWith("/api/radar/")) {
         return handleRadar(request, env, {
@@ -734,17 +741,6 @@ async function kisToken(env) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function kisSchedule(task) {
-  const run = kisRequestChain.then(async () => {
-    const wait = Math.max(0, KIS_MIN_INTERVAL_MS - (Date.now() - kisLastRequestAt));
-    if (wait) await sleep(wait);
-    kisLastRequestAt = Date.now();
-    return task();
-  });
-  kisRequestChain = run.catch(() => null);
-  return run;
 }
 
 function isKisRateLimitMessage(message) {

@@ -1,0 +1,150 @@
+import { seoulDate } from "../public/radar-engine.js";
+import { validateScreen, standaloneQuarters, fiscalMonth, latestFinancialRatio, financialGate, evaluateScreen, priceRange, foreignTotals } from "../public/screener-engine.js";
+
+const memory = new Map(), pending = new Map();
+const PREFIX = "https://ff-value-hunter-cache.local/full-market-v1/";
+const json = (value, status = 200) => Response.json(value, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
+
+async function cache(env, key, seconds, fn, refresh = false) {
+  const scope = `${env.KIS_APP_KEY || ""}:${env.KRX_AUTH_KEY || ""}`;
+  const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(scope)))].map(v => v.toString(16).padStart(2, "0")).join("");
+  const url = `${PREFIX}${hash}/${key}`, now = Date.now();
+  if (!refresh) {
+    const hit = memory.get(url);
+    if (hit?.expires > now) return { ...structuredClone(hit.value), cached: true };
+    try {
+      const res = typeof caches !== "undefined" && await caches.default?.match(new Request(url));
+      if (res) {
+        const stored = await res.json();
+        if (stored.expires > now) { memory.set(url, stored); return { ...stored.value, cached: true }; }
+      }
+    } catch { /* Cache eviction or unavailability does not fabricate data. */ }
+  }
+  if (pending.has(url)) return { ...structuredClone(await pending.get(url)), cached: true };
+  const work = (async () => {
+    const data = await fn();
+    const value = { data, fetchedAt: new Date().toISOString() }, entry = { value, expires: Date.now() + seconds * 1000 };
+    if (data === null || (Array.isArray(data) && !data.length)) return value;
+    if (memory.size >= 8000) memory.delete(memory.keys().next().value);
+    memory.set(url, entry);
+    try {
+      if (typeof caches !== "undefined" && caches.default) await caches.default.put(new Request(url), Response.json(entry, { headers: { "cache-control": `public, max-age=${seconds}` } }));
+    } catch { /* The memory cache remains available. */ }
+    return value;
+  })();
+  pending.set(url, work);
+  try { return { ...structuredClone(await work), cached: false }; } finally { pending.delete(url); }
+}
+
+async function universe(env, s) {
+  return cache(env, "universe", 3600, async () => {
+    const warnings = [], byMarket = {}, sources = {};
+    if (env.KRX_AUTH_KEY?.trim()) {
+      try {
+        const day = await s.findLatestKrxTradingDate(env);
+        const results = await Promise.allSettled([s.krxKospiDaily(env, day), s.krxKosdaqDaily(env, day)]);
+        for (const [i, market] of ["KOSPI", "KOSDAQ"].entries()) {
+          const result = results[i];
+          const rows = result.status === "fulfilled" ? result.value?.OutBlock_1 : null;
+          if (Array.isArray(rows) && rows.length) {
+            byMarket[market] = rows.map(row => ({ code: String(row.ISU_SRT_CD || "").trim(), name: String(row.ISU_NM || "").trim(), market, marketCap: Number(String(row.MKTCAP || "0").replaceAll(",", "")) || null }));
+            sources[market] = `KRX 전체 주권 일별매매 · ${day}`;
+          }
+        }
+      } catch { warnings.push("KRX 전체 목록을 조회하지 못해 KIS 종목 마스터로 확인합니다."); }
+    }
+    const markets = ["KOSPI", "KOSDAQ"].filter(market => !byMarket[market]?.length);
+    const masters = await Promise.allSettled(markets.map(market => s.loadStockUniverse(market === "KOSPI" ? "K" : "Q")));
+    for (const [i, market] of markets.entries()) {
+      const rows = masters[i].status === "fulfilled" ? masters[i].value : [];
+      if (rows?.length) {
+        byMarket[market] = rows.filter(row => !["Y", "1", "2", "3"].includes(String(row.flags?.etp || "").trim())).map(row => ({ code: row.code, name: row.name, market, marketCap: row.marketCap > 0 ? row.marketCap * 1e8 : null }));
+        sources[market] = "KIS 종목 마스터 · ETF/ETN 분류 제외";
+      }
+    }
+    const unique = new Map();
+    for (const market of ["KOSPI", "KOSDAQ"]) {
+      if (!byMarket[market]?.length) warnings.push(`${market} 전체 종목 목록 미확인. 이 시장의 전수 조회로 간주하지 마세요.`);
+      for (const row of byMarket[market] || []) if (/^\d{6}$/.test(row.code) && row.name) unique.set(row.code, row);
+    }
+    const stocks = [...unique.values()].sort((a, b) => (b.marketCap || 0) - (a.marketCap || 0) || a.code.localeCompare(b.code));
+    if (!stocks.length) fail("코스피·코스닥 전체 목록을 불러오지 못했습니다. KRX 연결과 KIS 종목 마스터 제공 상태를 확인하세요.", 502);
+    return { stocks, total: stocks.length, counts: { KOSPI: stocks.filter(r => r.market === "KOSPI").length, KOSDAQ: stocks.filter(r => r.market === "KOSDAQ").length },
+      complete: Boolean(byMarket.KOSPI?.length && byMarket.KOSDAQ?.length), sources, warnings, note: "제공처 전체 주권/종목 마스터 응답 기준 · 우선주 포함 가능 · 테마 25종목 제한 없음" };
+  });
+}
+
+async function scanStock(env, code, filters, services, refreshPrice) {
+  const record = { code, ratio: null, quarters: [], quartersLoaded: false, quoteLoaded: false, foreignLoaded: false, errors: [], cacheHits: 0, providerReads: 0 };
+  const read = async (name, seconds, fn, refresh = false) => {
+    try {
+      const result = await cache(env, `${name}:${code}`, seconds, fn, refresh);
+      if (result.cached) record.cacheHits++; else record.providerReads++;
+      return result;
+    } catch { record.errors.push(`${name === "ratios" ? "재무비율" : name === "quarters" ? "분기 손익" : name === "quote" ? "시세" : name === "identity" ? "결산월" : "외국인 수급"} 조회 실패`); return null; }
+  };
+  const today = seoulDate();
+  const ratios = await read("ratios", 21600, async () => {
+    const res = await services.kisFinancialRatio(env, code, "1");
+    return latestFinancialRatio((res.output || []).filter(row => String(row.stac_yymm || "") <= today.slice(0, 6)));
+  });
+  record.ratio = ratios?.data || null; record.ratioAt = ratios?.fetchedAt || null;
+  if (financialGate(record.ratio, filters) !== true) return { ...record, screening: evaluateScreen(record, filters) };
+
+  const results = await Promise.allSettled([
+    read("quote", 300, async () => (await services.kisCurrentPrice(env, code)).output || {}, refreshPrice),
+    read("quarters", 21600, async () => {
+      const result = await services.kisIncomeStatement(env, code, "1");
+      return (result.output || []).filter(row => /^\d{6}$/.test(String(row.stac_yymm || "")) && row.stac_yymm <= today.slice(0, 6))
+        .map(row => ({ stac_yymm: row.stac_yymm, sale_account: row.sale_account, bsop_prti: row.bsop_prti }));
+    }),
+  ]);
+  const quote = results[0].status === "fulfilled" ? results[0].value : null;
+  const income = results[1].status === "fulfilled" ? results[1].value : null;
+  let month = fiscalMonth(quote?.data?.stac_month);
+  if (!month && services.kisSearchStockInfo) {
+    const identity = await read("identity", 86400, async () => (await services.kisSearchStockInfo(env, code)).output);
+    const info = Array.isArray(identity?.data) ? identity.data[0] : identity?.data;
+    month = fiscalMonth(info?.setl_mmdd);
+  }
+  record.fiscalMonth = month;
+  if (income && month) { record.quarters = standaloneQuarters(income.data, month); record.quartersLoaded = record.quarters.length > 0; record.quartersAt = income.fetchedAt; }
+  if (!month) record.errors.push("결산월 미확인 · 개별 분기 환산 보류");
+  if (quote) { Object.assign(record, priceRange(quote.data)); record.quoteLoaded = true; record.quoteAt = quote.fetchedAt; }
+  if (evaluateScreen(record, filters).pass !== true) return { ...record, screening: evaluateScreen(record, filters) };
+
+  const investor = await read("investors", 300, async () => foreignTotals((await services.kisInvestor(env, code)).output || [], today), refreshPrice);
+  if (investor) { Object.assign(record, investor.data); record.foreignLoaded = true; record.foreignAt = investor.fetchedAt; }
+  return { ...record, screening: evaluateScreen(record, filters) };
+}
+
+export async function handleScreener(request, env, services) {
+  const path = new URL(request.url).pathname.slice("/api/screener".length);
+  try {
+    services.requireEnv(env, ["KIS_APP_KEY", "KIS_APP_SECRET"]);
+    if (path === "/universe") {
+      if (request.method !== "GET") fail("GET 요청만 지원합니다.", 405);
+      const result = await universe(env, services);
+      return json({ ok: true, ...result.data, fetchedAt: result.fetchedAt, cached: result.cached });
+    }
+    if (path === "/batch") {
+      if (request.method !== "POST") fail("POST 요청만 지원합니다.", 405);
+      if (!request.headers.get("content-type")?.startsWith("application/json")) fail("JSON 요청이 필요합니다.", 415);
+      const text = await request.text();
+      if (text.length > 4096) fail("요청 본문이 너무 큽니다.", 413);
+      let input; try { input = JSON.parse(text); } catch { fail("올바른 JSON 요청이 필요합니다."); }
+      if (!input || !Array.isArray(input.codes) || !input.codes.length || input.codes.length > 2) fail("배치당 1~2개 종목을 지정하세요.");
+      let filters; try { filters = validateScreen(input.filters); } catch (error) { fail(error.message); }
+      const codes = [...new Set(input.codes.map(services.normalizeCode))];
+      const records = [];
+      // Two stocks in flight; all KIS calls still share the account's global request limiter.
+      for (let i = 0; i < codes.length; i += 2) {
+        const result = await Promise.allSettled(codes.slice(i, i + 2).map(code => scanStock(env, code, filters, services, input.refreshPrice === true)));
+        for (const [j, item] of result.entries()) records.push(item.status === "fulfilled" ? item.value : { code: codes[i + j], errors: ["종목 조회 실패"], ratio: null, quarters: [] });
+      }
+      return json({ ok: true, records, filters, fetchedAt: new Date().toISOString() });
+    }
+    return json({ ok: false, error: "지원하지 않는 전체시장 API입니다." }, 404);
+  } catch (error) { return json({ ok: false, error: error.status ? error.message : "전체시장 조회 실패. API 연결 상태를 확인하세요." }, error.status || 502); }
+}

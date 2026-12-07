@@ -1,4 +1,5 @@
 import { parseThemeCsv, scoreUniverse, csvText, number } from "./radar-engine.js";
+import { initScreener } from "./screener.js";
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -28,6 +29,7 @@ $("radarPanel").innerHTML = `
       <nav class="r-sidebar" aria-label="레이더 메뉴">
         <span class="r-nav-label">WORKSPACE</span>
         <button data-view="overview" class="active" aria-current="page"><span>◉</span>시장 대시보드</button>
+        <button data-view="screener"><span>▤</span>전체시장 기업 선별</button>
         <button data-view="themes"><span>▦</span>수급 테마 분석</button>
         <button data-view="stocks"><span>⌁</span>종목 탐색</button>
         <button data-view="watchlist"><span>☆</span>관심 종목 <b id="radarWatchCount">0</b></button>
@@ -38,11 +40,12 @@ $("radarPanel").innerHTML = `
       <div class="r-content">
         <div id="radarMessage" class="r-message" role="status" aria-live="polite" hidden></div>
         <section class="r-dashboard" id="radarDashboard">
+          <div class="r-market-entry"><div><span class="r-kicker">KOSPI + KOSDAQ</span><h3>전체 종목에서 성장·저가 후보를 찾으세요.</h3><p>매출·영업이익 연속 성장 · 높은 유보율 · 부채 150% 이하 · 52주 저가 근접</p></div><button id="radarOpenScreener" class="r-button r-button-primary">코스피·코스닥 전체 조건검색</button></div>
           <div class="r-title-row"><div><span class="r-kicker">MARKET PULSE</span><h2>시장의 돈은 어디로 향할까요?</h2><p id="radarUpdated">스캔을 시작하면 실제 데이터로 채워집니다.</p></div><button id="radarMarketRefresh" class="r-button r-button-quiet">지수 새로고침</button></div>
           <div class="r-market-grid" id="radarMarket"><div class="r-card"><span>KOSPI</span><strong>—</strong><small>지수 조회 대기</small></div><div class="r-card"><span>KOSDAQ</span><strong>—</strong><small>지수 조회 대기</small></div><div class="r-card"><span>상승 / 하락 종목</span><strong>— / —</strong><small>시장 전체 · KIS 기준</small></div></div>
           <div class="r-scan-card">
             <div class="r-scan-intro"><div class="r-scan-symbol">${icon}</div><div><span class="r-kicker">FIND YOUR NEXT WATCHLIST</span><h3>자금 흐름을 따라 후보를 좁히세요.</h3><p>거래대금·외국인·기관 수급·추세를 함께 확인합니다.</p></div></div>
-            <div class="r-scan-controls"><label class="r-field">스캔 범위<select id="radarScope"><option value="themes">등록 테마 종목</option><option value="liquid">KIS 거래대금 상위 30</option><option value="combined">등록 테마 + 거래대금 상위</option><option value="watch">관심 종목</option></select></label><button id="radarScan" class="r-button r-button-primary">AI 전체 시장 스캔</button><button id="radarStop" class="r-button" hidden>중지</button></div>
+            <div class="r-scan-controls"><label class="r-field">테마·수급 스캔 범위<select id="radarScope"><option value="themes">등록 테마 종목</option><option value="liquid">KIS 거래대금 상위 30</option><option value="combined">등록 테마 + 거래대금 상위</option><option value="watch">관심 종목</option></select></label><button id="radarScan" class="r-button r-button-primary">테마·수급 스캔</button><button id="radarStop" class="r-button" hidden>중지</button></div>
             <div class="r-scan-foot"><span id="radarScopeNote">등록 테마를 읽는 중입니다.</span><span>점수: 당일 제외 일봉 · 수급: KIS 잠정치</span></div>
             <div id="radarProgress" class="r-progress" hidden><div><b id="radarProgressText">스캔 준비</b><span id="radarProgressCount">0%</span></div><progress id="radarProgressBar" value="0" max="100" aria-label="시장 스캔 진행률"></progress></div>
             <details id="radarErrors" class="r-errors" hidden><summary>조회 실패 상세</summary><ul id="radarErrorList"></ul></details>
@@ -50,6 +53,7 @@ $("radarPanel").innerHTML = `
           <div class="r-summary-grid" id="radarSummary"><div class="r-mini-card"><span>가장 강한 테마</span><b>—</b><small>스캔 후 계산</small></div><div class="r-mini-card"><span>동반 순매수</span><b>—</b><small>외국인·기관 5거래일</small></div><div class="r-mini-card"><span>거래량 급증</span><b>—</b><small>직전 20일 대비 2배 이상</small></div><div class="r-mini-card"><span>위험 관찰</span><b>—</b><small>과열·추세·윗꼬리</small></div></div>
         </section>
 
+        <section id="radarScreenerSection" class="r-section" hidden></section>
         <section id="radarThemesSection" class="r-section">
           <div class="r-section-head"><div><span class="r-kicker">THEME FLOW</span><h2>돈이 모이는 테마</h2><p>등록 종목 중 분석된 범위입니다. 중복 테마의 거래대금은 합산하지 않습니다.</p></div><button id="radarClearTheme" class="r-button r-button-quiet" hidden>테마 필터 해제</button></div>
           <div id="radarThemes" class="r-theme-grid"><div class="r-empty"><span>▦</span><b>아직 테마를 분석하지 않았습니다.</b><p>등록 테마 스캔을 시작해 자금 흐름을 확인하세요.</p></div></div>
@@ -93,19 +97,25 @@ $("radarPanel").innerHTML = `
     </div>
   </div>`;
 
-async function api(path, payload) {
+async function api(path, payload, base = "/api/radar") {
   const key = $("accessKey")?.value.trim() || sessionStorage.getItem("ff_access_key") || "";
   const headers = key ? { "x-app-key": key } : {};
   if (payload) headers["content-type"] = "application/json";
-  const res = await fetch(`/api/radar${path}`, { method: payload ? "POST" : "GET", headers, body: payload ? JSON.stringify(payload) : undefined, signal: AbortSignal.timeout(payload && path === "/ai" ? 95_000 : 80_000) });
+  const res = await fetch(`${base}${path}`, { method: payload ? "POST" : "GET", headers, body: payload ? JSON.stringify(payload) : undefined, signal: AbortSignal.timeout(payload && path === "/ai" ? 95_000 : 80_000) });
   const data = await res.json().catch(() => null);
-  if (!res.ok || !data?.ok) throw new Error(data?.error || `요청 실패 (HTTP ${res.status})`);
+  if (!res.ok || !data?.ok) throw Object.assign(new Error(data?.error || `요청 실패 (HTTP ${res.status})`), { status: res.status });
   return data;
 }
 function message(text, error = false) { $("radarMessage").textContent = text; $("radarMessage").hidden = !text; $("radarMessage").classList.toggle("r-message-error", error); }
 function save(key, value) { if (!storage.set(key, value)) message("브라우저 저장공간을 사용할 수 없습니다. 현재 화면에서는 계속 사용할 수 있습니다."); }
 function analysisReady() { return Boolean(state.status?.analysisAvailable ?? state.status?.kis); }
 function analysisButtonText() { return state.status?.ai ? "AI 전문가 3인 분석" : "전문가 3인 분석"; }
+const marketScreener = initScreener({
+  root: $("radarScreenerSection"), api: (path, payload) => api(path, payload, "/api/screener"),
+  canStart: () => !state.running, isWatched: code => state.watch.has(code),
+  onWatch(code) { if (state.watch.has(code)) state.watch.delete(code); else state.watch.add(code); save("watch", [...state.watch]); renderTable(); },
+  onCompany(stock) { showTab("value"); window.dispatchEvent(new CustomEvent("radar:open-value-stock", { detail: stock })); },
+});
 function showTab(tab, updateHash = true) {
   const radar = tab === "radar";
   $("valuePanel").hidden = radar; $("radarPanel").hidden = !radar;
@@ -179,6 +189,7 @@ function updateMappingInfo() {
 
 async function scan() {
   if (state.running) return;
+  if (marketScreener.isRunning()) { message("전체시장 기업 선별을 마친 뒤 테마 스캔을 시작하세요."); return; }
   state.running = true; state.cancelled = false; state.errors = []; state.startedAt = new Date().toISOString();
   $("radarScan").disabled = true; $("radarScope").disabled = true; $("radarStop").hidden = false; $("radarStop").disabled = false;
   $("radarProgress").hidden = false; $("radarErrors").hidden = true; message("");
@@ -276,7 +287,9 @@ function setView(view) {
   $("radarStocksSection").hidden = !["overview", "themes", "stocks", "watchlist"].includes(view);
   $("radarBacktestSection").hidden = view !== "backtest";
   $("radarSettingsSection").hidden = view !== "settings";
-  $("radarDetail").hidden = ["backtest", "settings"].includes(view) || !state.selected;
+  $("radarScreenerSection").hidden = view !== "screener";
+  $("radarDetail").hidden = ["backtest", "settings", "screener"].includes(view) || !state.selected;
+  if (view === "screener") marketScreener.render();
   if (view === "watchlist") { state.filter = "all"; $("radarSearch").value = ""; $("radarScope").value = "watch"; }
   renderTable();
 }
@@ -382,6 +395,7 @@ async function runBacktest(event) {
 }
 
 $("radarScan").addEventListener("click", scan);
+$("radarOpenScreener").addEventListener("click", () => setView("screener"));
 $("radarStop").addEventListener("click", () => { state.cancelled = true; $("radarStop").disabled = true; $("radarProgressText").textContent = "현재 종목 조회가 끝나면 중지합니다."; });
 $("radarMarketRefresh").addEventListener("click", refreshMarket);
 $("radarStatusRefresh").addEventListener("click", refreshStatus);

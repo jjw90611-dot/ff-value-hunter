@@ -76,7 +76,7 @@ async function context(env, code, services) {
     let financials = [], disclosures = null, news = null;
     try {
       const result = await services.kisIncomeStatement(env, code, "0");
-      financials = (result.output || []).map(row => ({ period: String(row.stac_yymm || ""), revenue: number(row.sale_account), operatingIncome: number(row.bsop_prfi), netIncome: number(row.thtr_ntin) }))
+      financials = (result.output || []).map(row => ({ period: String(row.stac_yymm || ""), revenue: number(row.sale_account), operatingIncome: number(row.bsop_prti ?? row.bsop_prfi), netIncome: number(row.thtr_ntin) }))
         .filter(row => /^\d{6}$/.test(row.period)).sort((a, b) => b.period.localeCompare(a.period)).slice(0, 4);
       if (!financials.length) missing.push("연간 실적 미확인");
     } catch { missing.push("연간 실적 조회 실패"); }
