@@ -1,5 +1,6 @@
 import { seoulDate } from "../public/radar-engine.js";
 import { validateScreen, standaloneQuarters, fiscalMonth, latestFinancialRatio, financialGate, evaluateScreen, priceRange, foreignTotals } from "../public/screener-engine.js";
+import bundledUniverse from "./data/stock-universe.json" with { type: "json" };
 
 const memory = new Map(), pending = new Map();
 const PREFIX = "https://ff-value-hunter-cache.local/full-market-v1/";
@@ -38,8 +39,9 @@ async function cache(env, key, seconds, fn, refresh = false) {
 }
 
 async function universe(env, s) {
-  return cache(env, "universe", 3600, async () => {
-    const warnings = [], byMarket = {}, sources = {};
+  return cache(env, "universe-v2", 3600, async () => {
+    const warnings = [], byMarket = {}, sources = {}, snapshotMarkets = [], listAsOf = {};
+    const validRows = rows => rows.filter(row => /^\d{6}$/.test(row.code) && row.name && !row.name.includes("\ufffd"));
     if (env.KRX_AUTH_KEY?.trim()) {
       try {
         const day = await s.findLatestKrxTradingDate(env);
@@ -48,8 +50,11 @@ async function universe(env, s) {
           const result = results[i];
           const rows = result.status === "fulfilled" ? result.value?.OutBlock_1 : null;
           if (Array.isArray(rows) && rows.length) {
-            byMarket[market] = rows.map(row => ({ code: String(row.ISU_SRT_CD || "").trim(), name: String(row.ISU_NM || "").trim(), market, marketCap: Number(String(row.MKTCAP || "0").replaceAll(",", "")) || null }));
+            byMarket[market] = validRows(rows.map(row => ({ code: String(row.ISU_SRT_CD || "").trim(), name: String(row.ISU_NM || "").trim(), market, marketCap: Number(String(row.MKTCAP || "0").replaceAll(",", "")) || null })));
             sources[market] = `KRX 전체 주권 일별매매 · ${day}`;
+            listAsOf[market] = day;
+          } else {
+            warnings.push(`KRX ${market} 목록 조회 실패. KIS 목록으로 확인합니다.`);
           }
         }
       } catch { warnings.push("KRX 전체 목록을 조회하지 못해 KIS 종목 마스터로 확인합니다."); }
@@ -58,10 +63,25 @@ async function universe(env, s) {
     const masters = await Promise.allSettled(markets.map(market => s.loadStockUniverse(market === "KOSPI" ? "K" : "Q")));
     for (const [i, market] of markets.entries()) {
       const rows = masters[i].status === "fulfilled" ? masters[i].value : [];
-      if (rows?.length) {
-        byMarket[market] = rows.filter(row => !["Y", "1", "2", "3"].includes(String(row.flags?.etp || "").trim())).map(row => ({ code: row.code, name: row.name, market, marketCap: row.marketCap > 0 ? row.marketCap * 1e8 : null }));
+      // Workers may not support EUC-KR decoding. Do not present damaged Korean names.
+      if (rows?.length && !rows.some(row => String(row.name || "").includes("\ufffd"))) {
+        byMarket[market] = validRows(rows.filter(row => !["Y", "1", "2", "3"].includes(String(row.flags?.etp || "").trim())
+          && !["EF", "EN", "EW", "SW", "BC"].includes(row.securityGroup))
+          .map(row => ({ code: row.code, name: row.name, market, marketCap: row.marketCap > 0 ? row.marketCap * 1e8 : null })));
         sources[market] = "KIS 종목 마스터 · ETF/ETN 분류 제외";
       }
+    }
+    for (const market of ["KOSPI", "KOSDAQ"]) {
+      if (byMarket[market]?.length) continue;
+      const rows = validRows(bundledUniverse.stocks.filter(row => row.market === market));
+      if (!rows.length) continue;
+      byMarket[market] = rows;
+      const source = bundledUniverse.sources[market];
+      const asOf = new Date(source.lastModified || source.downloadedAt || bundledUniverse.generatedAt).toISOString().slice(0, 10);
+      sources[market] = `KIS 공식 마스터 배포 목록 · ${asOf}`;
+      listAsOf[market] = asOf;
+      snapshotMarkets.push(market);
+      warnings.push(`${market} 실시간 목록을 확인하지 못해 ${asOf} 기준 배포 목록을 사용합니다. 이후 상장·폐지 변동은 반영되지 않을 수 있습니다.`);
     }
     const unique = new Map();
     for (const market of ["KOSPI", "KOSDAQ"]) {
@@ -71,7 +91,7 @@ async function universe(env, s) {
     const stocks = [...unique.values()].sort((a, b) => (b.marketCap || 0) - (a.marketCap || 0) || a.code.localeCompare(b.code));
     if (!stocks.length) fail("코스피·코스닥 전체 목록을 불러오지 못했습니다. KRX 연결과 KIS 종목 마스터 제공 상태를 확인하세요.", 502);
     return { stocks, total: stocks.length, counts: { KOSPI: stocks.filter(r => r.market === "KOSPI").length, KOSDAQ: stocks.filter(r => r.market === "KOSDAQ").length },
-      complete: Boolean(byMarket.KOSPI?.length && byMarket.KOSDAQ?.length), sources, warnings, note: "제공처 전체 주권/종목 마스터 응답 기준 · 우선주 포함 가능 · 테마 25종목 제한 없음" };
+      complete: Boolean(byMarket.KOSPI?.length && byMarket.KOSDAQ?.length), sources, snapshotMarkets, listAsOf, warnings, note: "제공처 전체 주권/종목 마스터 응답 기준 · 우선주 포함 가능 · 테마 25종목 제한 없음" };
   });
 }
 

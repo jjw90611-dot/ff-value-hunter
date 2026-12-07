@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { handleScreener } from "../../src/screener.js";
 import { screenerServices } from "../screener-fixtures.js";
+import bundledUniverse from "../../src/data/stock-universe.json" with { type: "json" };
 
 async function setup(page, name, delay = 0) {
   const errors = [], requests = [], services = screenerServices();
@@ -21,6 +22,17 @@ async function setup(page, name, delay = 0) {
   await expect(page.locator("#screenRun")).toBeEnabled();
   return { errors, requests, services };
 }
+
+test("blocked market sources still show the official directory with a visible snapshot date", async ({ page }) => {
+  const { errors, services } = await setup(page, "blocked-list");
+  services.loadStockUniverse = async () => { throw new Error("HTTP 403"); };
+  await page.locator("#screenUniverse").click();
+  await expect(page.locator("#screenCoverage")).toContainText("기준 배포 목록");
+  await expect(page.locator("#screenCoverage")).toContainText("KIS 공식 마스터 배포 목록");
+  await expect(page.locator("#screenStats")).toContainText(`${bundledUniverse.stocks.length.toLocaleString("ko-KR")}종목`);
+  await expect(page.locator("#screenMessage")).not.toContainText("불러오지 못했습니다");
+  expect(errors).toEqual([]);
+});
 
 test("whole market has no 25-stock cap, filters, ranks, paginates and exports all matching companies", async ({ page }) => {
   const { errors, requests } = await setup(page, "complete");

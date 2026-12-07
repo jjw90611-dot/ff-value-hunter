@@ -57,13 +57,54 @@ test("looser conditions request only missing stages; completed candidates can be
   assert.equal(needsScreenFetch(record, { ...DEFAULT_SCREEN, maxDebt: 200 }), false);
   assert.throws(() => validateScreen({ consecutive: 10 }));
 });
-test("full universe includes both markets beyond the theme cap and reports partial coverage honestly", async () => {
+test("full universe includes both markets beyond the theme cap and identifies a bundled market fallback", async () => {
   const s = screenerServices();
   const result = await (await handleScreener(request("/universe"), env("universe"), s)).json();
   assert.equal(result.total, 70); assert.equal(result.complete, true); assert.equal(result.counts.KOSDAQ, 35);
   s.loadStockUniverse = async market => market === "K" ? [{ code: "005930", name: "테스트", flags: {} }] : [];
   const partial = await (await handleScreener(request("/universe"), env("partial"), s)).json();
-  assert.equal(partial.complete, false); assert.ok(partial.warnings.some(w => w.includes("KOSDAQ")));
+  assert.equal(partial.complete, true); assert.deepEqual(partial.snapshotMarkets, ["KOSDAQ"]);
+  assert.ok(partial.counts.KOSDAQ > 1000); assert.ok(partial.warnings.some(w => w.includes("KOSDAQ") && w.includes("기준 배포 목록")));
+  assert.match(partial.listAsOf.KOSDAQ, /^\d{4}-\d{2}-\d{2}$/);
+});
+
+test("available KRX lists take precedence and invalid KRX rows fall back market by market", async () => {
+  const s = screenerServices(); let masterCalls = 0;
+  s.findLatestKrxTradingDate = async () => "20261204";
+  s.krxKospiDaily = async () => ({ OutBlock_1: [{ ISU_SRT_CD: "005930", ISU_NM: "삼성전자", MKTCAP: "1,000" }] });
+  s.krxKosdaqDaily = async () => ({ OutBlock_1: [{ ISU_SRT_CD: "000660", ISU_NM: "테스트" }] });
+  s.loadStockUniverse = async () => { masterCalls++; return []; };
+  const result = await (await handleScreener(request("/universe"), { ...env("krx-live"), KRX_AUTH_KEY: "fake-krx" }, s)).json();
+  assert.equal(masterCalls, 0); assert.equal(result.total, 2); assert.deepEqual(result.snapshotMarkets, []);
+  s.krxKosdaqDaily = async () => ({ OutBlock_1: [{ ISU_SRT_CD: "invalid", ISU_NM: "잘못된 응답" }] });
+  const fallback = await (await handleScreener(request("/universe"), { ...env("krx-invalid"), KRX_AUTH_KEY: "fake-krx" }, s)).json();
+  assert.equal(masterCalls, 1); assert.equal(fallback.counts.KOSPI, 1); assert.deepEqual(fallback.snapshotMarkets, ["KOSDAQ"]);
+});
+
+test("actual Worker recovers both real market directories when KRX is unauthorized and CDN returns 403", async t => {
+  const urls = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    urls.push(String(url));
+    return String(url).includes(".mst.zip") ? new Response("Forbidden", { status: 403 })
+      : Response.json({ error: "Unauthorized API Call" }, { status: 401 });
+  });
+  const response = await worker.fetch(request("/universe"), { ...env("blocked-egress"), KRX_AUTH_KEY: "fake-rejected-key" });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.complete, true); assert.ok(result.counts.KOSPI > 500); assert.ok(result.counts.KOSDAQ > 1000);
+  assert.deepEqual(result.snapshotMarkets, ["KOSPI", "KOSDAQ"]);
+  assert.equal(result.stocks.find(row => row.code === "005930").name, "삼성전자");
+  assert.ok(result.warnings.every(warning => !warning.includes("fake-rejected-key")));
+  assert.equal(urls.filter(url => url.endsWith(".mst.zip")).length, 2);
+  assert.ok(!urls.some(url => url.includes("oauth2") || url.includes("/quotations/")));
+});
+
+test("damaged Korean master names use the original official snapshot instead of corrupt text", async () => {
+  const s = screenerServices();
+  s.loadStockUniverse = async () => [{ code: "005930", name: "\ufffd\ufffd", flags: {} }];
+  const result = await (await handleScreener(request("/universe"), env("bad-encoding"), s)).json();
+  assert.deepEqual(result.snapshotMarkets, ["KOSPI", "KOSDAQ"]);
+  assert.ok(result.stocks.every(stock => !stock.name.includes("\ufffd")));
 });
 test("financial rejection avoids downstream calls; changing criteria reuses cached components", async () => {
   const s = screenerServices(), account = env("batch");

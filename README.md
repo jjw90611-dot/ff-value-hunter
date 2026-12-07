@@ -23,15 +23,21 @@
 
 ### 코스피·코스닥 전체시장 기업 선별
 
-**AI STOCK RADAR → 전체시장 기업 선별 → 전체 목록 불러오기 → 전체 조건검색** 순서로 사용합니다. 목록 조회와 종목별 재무 조회를 분리해 대상 수와 진행률을 표시합니다.
+**AI STOCK RADAR → 전체시장 선별 → 전체 목록 불러오기 → 전체 조건검색** 순서로 사용합니다. 목록 조회와 종목별 재무 조회를 분리해 대상 수와 진행률을 표시합니다.
 
 - 기본 조건은 매출액·영업이익 모두 **직전 분기 대비 3회 연속 증가**, 유보율 **1,000% 이상**, 부채비율 **150% 이하**, 최근 분기 영업흑자입니다. 모든 조건은 변경할 수 있으며 2회 연속 증가와 전년 동기 대비 비교도 지원합니다. QoQ 3회 비교에는 개별 4개 분기가 필요합니다.
 - KIS 분기 손익은 연간 누적 자료이므로 결산월과 직전 누적 값을 확인해 개별 분기로 환산합니다. 영업이익은 공식 `bsop_prti` 필드를 사용합니다. 금액·비교 분기·결산월이 없으면 통과시키지 않고 자료 부족으로 표시합니다. 기업명을 누르면 개별 분기 근거를 확인합니다.
-- KRX 키가 있으면 두 시장의 전체 주권 일별 목록을 사용하고, 조회할 수 없는 시장은 KIS 종목 마스터로 보완합니다. 기존 앱에서 지원하는 숫자 6자리 종목을 대상으로 하며 우선주가 포함될 수 있고 KIS 마스터의 ETF/ETN 분류는 제외합니다. 한 시장의 목록이 실패하면 부분 조회로 명시하며 25종목으로 대체하지 않습니다.
+- KRX 키가 있으면 두 시장의 전체 주권 일별 목록을 사용하고, 조회할 수 없는 시장은 KIS 종목 마스터로 보완합니다. 둘 다 실패하면 배포에 포함된 **공식 KIS 실제 종목 목록**을 사용하며 출처·기준일·상장 변동 미반영 가능성을 표시합니다. 기존 앱에서 지원하는 숫자 6자리 종목을 대상으로 하며 우선주가 포함될 수 있고 KIS 마스터의 ETF/ETN 등 비주권 분류는 제외합니다. 최신 목록 확보 여부와 실적 조회 성공은 구별합니다.
 - 재무비율 → 분기 성장 → 통과 기업 외국인 수급 순으로 조회하며 분기 실적과 함께 시세를 조회합니다. 재무 자료는 6시간, 시세·수급은 5분 서버 캐시를 사용합니다. KIS 요청 시작 간격은 200ms, 동시 통신은 최대 4개로 제한하고 기존 재시도를 유지합니다. 최초 전체 조회는 수 분 이상 걸릴 수 있으며 실계정 처리 시간은 검증하지 않았습니다.
 - 기본 정렬은 **52주 가격 범위에서 최저가에 가까운 순**이고 동일 위치이면 외국인 순매수가 많은 순입니다. 외국인 순매수 우선, 유보율, 부채비율 정렬로 전환할 수 있습니다. 외국인은 당일을 제외한 완료 1·5·20거래일 잠정 순매수 수량(주)을 사용하며 각 종목의 기준일을 표시합니다.
 - 52주 값이 없으면 250거래일·연중 고저가로 대체하지 않습니다. 재무 조건을 충족해도 시세·수급이 누락되면 빈 값으로 남기고 정렬의 마지막에 배치합니다.
 - 목록·자료·필터는 브라우저 IndexedDB에 저장해 중지 후 재개할 수 있습니다. 조건 변경은 저장 자료에 즉시 적용하고, 완화한 조건에서 추가 자료가 필요한 기업은 검색 버튼으로 이어서 수집합니다. 결과는 100개씩 표시하며 검색 결과 전체를 CSV로 내보냅니다. 최신 시세가 필요하면 **통과 기업 시세·수급 갱신**을 누릅니다.
+
+배포용 목록은 `src/data/stock-universe.json`입니다. 현재 포함된 원본은 **2026-12-07 갱신분, 코스피 908·코스닥 1,767 = 2,675종목**입니다. 시세·실적·수급 자료를 이 파일에서 제공하지 않으며 기존 KIS API로 조회합니다. 목록을 갱신하려면 아래 명령을 실행하고 변경된 JSON을 함께 커밋·배포합니다. 두 시장이 모두 정상인지 확인한 뒤 파일을 교체하며 다운로드 URL·갱신 시각·SHA-256을 기록합니다.
+
+```powershell
+npm run universe:update
+```
 
 ### 로컬 실행 / 검증
 
@@ -49,7 +55,7 @@ npm run test:browser # 기본은 설치된 Microsoft Edge. PLAYWRIGHT_CHANNEL로
 npm run dry-run
 ```
 
-`npm run deploy`는 기존 Cloudflare Worker 배포 명령입니다. 새 바인딩·DB·스케줄 등록은 필요하지 않습니다. 로컬 검증과 실제 배포는 별개이며 현재 작업에서 실계정 API 연결·운영 배포를 수행하지 않았습니다. API 키는 `.dev.vars` 또는 Cloudflare Secrets에만 입력하고 Git에 올리지 마세요.
+`npm run deploy`는 기존 Cloudflare Worker 배포 명령입니다. 새 바인딩·DB·스케줄 등록은 필요하지 않습니다. 로컬 검증과 실제 배포는 별개이며 현재 작업에서 인증이 필요한 실계정 API 연결·운영 배포를 수행하지 않았습니다. API 키는 `.dev.vars` 또는 Cloudflare Secrets에만 입력하고 Git에 올리지 마세요.
 
 ### 확인한 공식 API 자료
 
@@ -60,6 +66,8 @@ npm run dry-run
 - [KIS 분기 손익: 연단위 누적 및 영업이익 필드](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/finance_income_statement/chk_finance_income_statement.py)
 - [KIS 재무비율: 유보율·부채비율](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/finance_financial_ratio/chk_finance_financial_ratio.py)
 - [KIS 현재가: 52주 고저가·결산월](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_price/chk_inquire_price.py)
+- [KIS 공식 코스피 마스터 파서·다운로드 경로](https://github.com/koreainvestment/open-trading-api/blob/main/stocks_info/kis_kospi_code_mst.py)
+- [KIS 공식 코스닥 마스터 파서·다운로드 경로](https://github.com/koreainvestment/open-trading-api/blob/main/stocks_info/kis_kosdaq_code_mst.py)
 - [OpenAI Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses)
 
 ## v1.1 보완 사항

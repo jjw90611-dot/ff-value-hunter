@@ -29,7 +29,7 @@ $("radarPanel").innerHTML = `
       <nav class="r-sidebar" aria-label="레이더 메뉴">
         <span class="r-nav-label">WORKSPACE</span>
         <button data-view="overview" class="active" aria-current="page"><span>◉</span>시장 대시보드</button>
-        <button data-view="screener"><span>▤</span>전체시장 기업 선별</button>
+        <button data-view="screener"><span>▤</span>전체시장 선별</button>
         <button data-view="themes"><span>▦</span>수급 테마 분석</button>
         <button data-view="stocks"><span>⌁</span>종목 탐색</button>
         <button data-view="watchlist"><span>☆</span>관심 종목 <b id="radarWatchCount">0</b></button>

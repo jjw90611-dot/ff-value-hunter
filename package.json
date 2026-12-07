@@ -7,6 +7,7 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "dry-run": "wrangler deploy --dry-run --outdir dist",
+    "universe:update": "node scripts/update-stock-universe.mjs",
     "test": "node --test tests/*.test.js",
     "test:browser": "playwright test"
   },
