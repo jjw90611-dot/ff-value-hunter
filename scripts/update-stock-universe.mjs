@@ -17,7 +17,10 @@ const markets = await Promise.all(["kospi", "kosdaq"].map(async market => {
   const stocks = rows.filter(row => /^\d{6}$/.test(row.code) && row.name && !row.name.includes("\ufffd")
     && !["EF", "EN", "EW", "SW", "BC"].includes(row.securityGroup)
     && !["Y", "1", "2", "3"].includes(String(row.flags?.etp || "").trim()))
-    .map(row => ({ code: row.code, name: row.name, market: row.market, marketCap: row.marketCap > 0 ? row.marketCap * 1e8 : null }));
+    .map(row => ({ code: row.code, name: row.name, market: row.market, marketCap: row.marketCap > 0 ? row.marketCap * 1e8 : null,
+      fundamentals: { period: row.refYm, revenue: row.revenue, operatingIncome: row.operatingIncome, netIncome: row.netIncome, roe: row.roe },
+      risk: { suspended: row.risk?.suspended === "Y", liquidation: row.risk?.liquidation === "Y", managed: row.risk?.managed === "Y", spac: ["Y", "1"].includes(row.flags?.spac), preferred: Boolean(row.risk?.preferred && row.risk.preferred !== "0") },
+    }));
   if (stocks.length < (market === "kospi" ? 500 : 1000)) throw new Error(`${market}: 전체 목록으로 보기 어려운 응답(${stocks.length}종목). 기존 파일을 보존합니다.`);
   if (new Set(stocks.map(row => row.code)).size !== stocks.length) throw new Error(`${market}: 중복 코드가 있습니다.`);
   return { market: market.toUpperCase(), stocks, source: { ...source, count: stocks.length } };

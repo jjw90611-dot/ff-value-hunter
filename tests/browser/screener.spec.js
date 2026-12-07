@@ -3,7 +3,7 @@ import { handleScreener } from "../../src/screener.js";
 import { screenerServices } from "../screener-fixtures.js";
 import bundledUniverse from "../../src/data/stock-universe.json" with { type: "json" };
 
-async function setup(page, name, delay = 0) {
+async function setup(page, name, delay = 0, advanced = true) {
   const errors = [], requests = [], services = screenerServices();
   page.on("pageerror", e => errors.push(e.message));
   services.loadStockUniverse = async market => Array.from({ length: 60 }, (_, i) => ({ code: String((market === "K" ? 100000 : 200000) + i), name: `${market === "K" ? "코스피" : "코스닥"} 테스트${i}`, marketCap: 1000 - i, flags: {} }));
@@ -19,9 +19,62 @@ async function setup(page, name, delay = 0) {
     await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
   });
   await page.goto("/#radar"); await page.locator("#radarOpenScreener").click();
+  if (advanced) await page.locator("#screenAdvanced > summary").click();
   await expect(page.locator("#screenRun")).toBeEnabled();
   return { errors, requests, services };
 }
+
+async function quickSetup(page, name) {
+  const context = await setup(page, name, 0, false);
+  const stocks = Array.from({ length: 80 }, (_, i) => ({ code: String(100000 + i), name: `옥석 테스트${i}`, market: "KOSPI", marketCap: 1000 - i, fundamentals: { period: "20260930", operatingIncome: 100, revenue: 1000, roe: 12 }, risk: {} }));
+  await page.route("**/api/screener/discovery", route => route.fulfill({ json: { ok: true, stocks, total: stocks.length, counts: { KOSPI: 80, KOSDAQ: 0 }, sources: { KOSPI: { lastModified: "Mon, 07 Dec 2026 09:55:03 GMT" } }, generatedAt: "2026-12-07T10:00:00Z" } }));
+  return context;
+}
+
+test("one click compares base candidates before enriching 60, with more results and no required filters", async ({ page }) => {
+  const { errors, requests } = await quickSetup(page, "quick-default");
+  await expect(page.locator("#screenAdvanced")).not.toHaveAttribute("open", "");
+  await page.locator("#discoverRun").click();
+  await expect(page.locator("#discoverPages")).toContainText("80기업");
+  await expect(page.locator("#discoverMessage")).toContainText("추가 근거", { timeout: 30000 });
+  await expect(page.locator("#discoverRows > tr")).toHaveCount(40);
+  expect(requests.filter(url => url.endsWith("/enrich"))).toHaveLength(30);
+  await page.locator("#discoverMore").click();
+  await expect(page.locator("#discoverMessage")).toContainText("이번 20기업", { timeout: 20000 });
+  expect(requests.filter(url => url.endsWith("/enrich"))).toHaveLength(40);
+  const download = page.waitForEvent("download"); await page.locator("#discoverExport").click(); expect((await download).suggestedFilename()).toBe("stock-discovery.csv");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await page.screenshot({ path: "test-results/discovery-mobile.png", fullPage: false });
+  await page.reload(); await page.locator("#radarOpenScreener").click();
+  await expect(page.locator("#discoverRun")).toBeEnabled();
+  await expect(page.locator("#discoverPages")).toContainText("80기업");
+  await page.locator("#discoverRun").click(); await expect(page.locator("#discoverMessage")).toContainText("저장된 자료");
+  expect(requests.filter(url => url.endsWith("/enrich"))).toHaveLength(40);
+  expect(errors).toEqual([]);
+});
+
+test("unavailable ratios preserve candidates, continue other evidence and stop repeating failed ratio calls", async ({ page }) => {
+  const { services, requests, errors } = await quickSetup(page, "quick-partial"); let attempts = 0;
+  services.kisFinancialRatio = async () => { attempts++; throw Object.assign(new Error("report unavailable"), { providerCode: "MCA00001", providerMessage: "보고서 조회 불가" }); };
+  await page.locator("#discoverRun").click();
+  await expect(page.locator("#discoverMessage")).toContainText("연결 보류", { timeout: 30000 });
+  expect(attempts).toBe(4); expect(requests.filter(url => url.endsWith("/enrich"))).toHaveLength(30);
+  await expect(page.locator("#discoverPages")).toContainText("80기업");
+  await expect(page.locator("#discoverRows")).toContainText("유보율");
+  await expect(page.locator("#discoverStats .r-mini-card").filter({ hasText: "핵심 조건 확인" })).toContainText("0종목");
+  expect(errors).toEqual([]);
+});
+
+test("a system-wide KIS failure pauses enrichment while real base candidates remain usable", async ({ page }) => {
+  const { services, requests } = await quickSetup(page, "quick-offline");
+  services.kisFinancialRatio = async () => { throw Object.assign(new Error("token limited"), { providerCode: "EGW00133" }); };
+  await page.locator("#discoverRun").click();
+  await expect(page.locator("#discoverMessage")).toContainText("기초 후보는 계속 비교");
+  expect(requests.filter(url => url.endsWith("/enrich"))).toHaveLength(1);
+  await expect(page.locator("#discoverPages")).toContainText("80기업");
+  await expect(page.locator("#discoverRows")).toContainText("정밀 미확인");
+});
 
 test("blocked market sources still show the official directory with a visible snapshot date", async ({ page }) => {
   const { errors, services } = await setup(page, "blocked-list");
@@ -48,7 +101,7 @@ test("failed finance preflight stops after two stocks, shows the cause and resum
   await expect(page.locator("#screenStats .r-mini-card").filter({ hasText: "재무비율 확인" })).toContainText("0종목");
   await expect(page.locator("#screenOtherRows")).not.toContainText("provider secret");
   services.kisFinancialRatio = ratio;
-  await page.reload(); await page.locator("#radarOpenScreener").click();
+  await page.reload(); await page.locator("#radarOpenScreener").click(); await page.locator("#screenAdvanced > summary").click();
   await expect(page.locator("#screenRun")).toBeEnabled();
   await page.locator("#screenRun").click();
   await expect(page.locator("#screenProgressText")).toContainText("조회 종료", { timeout: 30000 });
@@ -94,7 +147,7 @@ test("stop, reload and resume restore browser data and only query unprocessed co
   await page.locator("#screenRun").click();
   await expect.poll(() => requests.filter(r => r.endsWith("/batch")).length).toBeGreaterThan(0);
   await page.locator("#screenStop").click(); await expect(page.locator("#screenProgressText")).toContainText("중지됨");
-  await page.reload(); await page.locator("#radarOpenScreener").click();
+  await page.reload(); await page.locator("#radarOpenScreener").click(); await page.locator("#screenAdvanced > summary").click();
   await expect(page.locator("#screenRun")).toBeEnabled(); await expect(page.locator("#screenCoverage")).toContainText("전체 목록 120종목");
   const previousCount = requests.filter(r => r.endsWith("/batch")).length;
   await page.locator("#screenRun").click(); await expect(page.locator("#screenProgressText")).toContainText("조회 종료", { timeout: 20000 });

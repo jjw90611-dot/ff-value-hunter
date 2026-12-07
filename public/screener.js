@@ -1,5 +1,6 @@
 import { DEFAULT_SCREEN, validateScreen, evaluateScreen, needsScreenFetch, sortScreenRows, growthCheck } from "./screener-engine.js";
 import { csvText } from "./radar-engine.js";
+import { initDiscovery } from "./discovery.js";
 
 export function initScreener({ root, api, onCompany, onWatch, isWatched, canStart }) {
   const $ = id => root.querySelector(`#${id}`);
@@ -26,6 +27,7 @@ export function initScreener({ root, api, onCompany, onWatch, isWatched, canStar
   };
 
   root.innerHTML = `
+    <section id="screenDiscovery"></section><details id="screenAdvanced" class="r-discovery-advanced"><summary>직접 조건 설정 · 전체 정밀 검색 (선택)</summary>
     <div class="r-section-head"><div><span class="r-kicker">WHOLE MARKET SCREENER</span><h2>코스피·코스닥 전체 기업 선별</h2><p>분기 실적과 재무 안정성을 먼저 확인하고, 52주 저가 근접도와 외국인 순매수로 정렬합니다.</p></div><button id="screenUniverse" class="r-button" disabled>전체 목록 불러오기</button></div>
     <div class="r-notice" id="screenCoverage">테마 25종목 제한 없이 제공처의 코스피·코스닥 전체 목록을 조회합니다.</div>
     <form id="screenForm" class="r-screen-form">
@@ -49,7 +51,24 @@ export function initScreener({ root, api, onCompany, onWatch, isWatched, canStar
     <div class="r-table-wrap r-screen-table"><table class="r-table"><thead><tr><th>관심</th><th>기업 / 시장</th><th>연속 성장</th><th>유보율</th><th>부채비율</th><th>현재가</th><th>52주 최저 / 최고</th><th>52주 위치</th><th>외국인 순매수 (주)</th><th>상세</th></tr></thead><tbody id="screenRows"></tbody></table></div>
     <div class="r-screen-pagination"><span id="screenPageInfo"></span><div class="r-inline"><button id="screenPrev" class="r-button r-button-quiet">이전</button><button id="screenNext" class="r-button r-button-quiet">다음</button></div></div>
     <details class="r-errors"><summary id="screenOtherSummary">미충족·자료 부족·오류</summary><p class="r-footnote">아래 상세는 최대 200행을 표시합니다. 조건 충족 결과는 위 표에서 모든 페이지를 조회·다운로드할 수 있습니다.</p><div class="r-table-wrap"><table class="r-table"><thead><tr><th>종목</th><th>조회 결과</th><th>추가 확인</th></tr></thead><tbody id="screenOtherRows"></tbody></table></div></details>
-    <p class="r-footnote">전체 목록은 빠르게 불러오지만 최초 재무 조회는 KIS 호출 제한에 따라 수 분 이상 걸릴 수 있습니다. 중간 결과와 조회 범위를 표시하며 재방문 시 저장된 결과부터 보여줍니다. 52주 위치=(현재가−52주 최저가)/(52주 최고가−최저가)×100. 0%는 최저가, 100%는 최고가입니다. 52주 값이 없으면 250거래일·연중 값으로 대체하지 않습니다. 외국인 수급은 당일을 제외한 KIS 잠정 수량이며 각 기업의 기준일을 확인하세요.</p>`;
+    <p class="r-footnote">전체 목록은 빠르게 불러오지만 최초 재무 조회는 KIS 호출 제한에 따라 수 분 이상 걸릴 수 있습니다. 중간 결과와 조회 범위를 표시하며 재방문 시 저장된 결과부터 보여줍니다. 52주 위치=(현재가−52주 최저가)/(52주 최고가−최저가)×100. 0%는 최저가, 100%는 최고가입니다. 52주 값이 없으면 250거래일·연중 값으로 대체하지 않습니다. 외국인 수급은 당일을 제외한 KIS 잠정 수량이며 각 기업의 기준일을 확인하세요.</p></details>`;
+
+  let discoveryUnsaved = 0;
+  const discovery = initDiscovery({ root: $("screenDiscovery"), api, getRecords: () => state.records,
+    canStart: () => !state.running && canStart(), onCompany, onWatch, isWatched,
+    onUniverse: async index => {
+      state.universe = { ...index, complete: true, warnings: [], sources: Object.fromEntries(Object.entries(index.sources).map(([market, source]) => [market, `KIS 공식 기초 실적 · ${new Date(source.lastModified || source.downloadedAt).toISOString().slice(0, 10)}`])) };
+      await save(); if ($("screenAdvanced").open) render();
+    },
+    onRecords: async records => {
+      for (const record of records) state.records.set(record.code, record);
+      discoveryUnsaved += records.length;
+      if (discoveryUnsaved >= 16) { discoveryUnsaved = 0; await save(); }
+      if ($("screenAdvanced").open) render();
+    },
+    persist: async () => { discoveryUnsaved = 0; await save(); if ($("screenAdvanced").open) render(); },
+  });
+  $("screenAdvanced").addEventListener("toggle", () => { if ($("screenAdvanced").open) render(); });
 
   const message = (text, error = false) => { $("screenMessage").hidden = !text; $("screenMessage").textContent = text; $("screenMessage").classList.toggle("r-message-error", error); };
   const readFilters = () => validateScreen({ market: $("screenMarket").value, growthMode: $("screenGrowthMode").value, consecutive: Number($("screenConsecutive").value), minReserve: Number($("screenReserve").value), maxDebt: Number($("screenDebt").value), positiveProfit: $("screenProfit").checked });
@@ -92,6 +111,7 @@ export function initScreener({ root, api, onCompany, onWatch, isWatched, canStar
   }
   async function run(refreshPrice = false) {
     if (state.running) return;
+    if (discovery.isRunning()) { message("옥석 가리기 조회가 끝난 뒤 직접 조건검색을 시작하세요."); return; }
     if (!canStart()) { message("진행 중인 테마 스캔을 마친 뒤 전체시장 조건검색을 시작하세요."); return; }
     try { state.filters = readFilters(); } catch (error) { message(error.message, true); return; }
     state.running = true; state.stopped = false; state.halt = null; lock(true);
@@ -174,8 +194,8 @@ export function initScreener({ root, api, onCompany, onWatch, isWatched, canStar
         } catch { state.filters = { ...DEFAULT_SCREEN }; }
       }
     } catch { state.storageWarning = "브라우저 저장소를 사용할 수 없어 결과는 현재 페이지에서만 유지됩니다."; }
-    finally { state.ready = true; $("screenRun").disabled = false; $("screenUniverse").disabled = false; render(); }
+    finally { state.ready = true; $("screenRun").disabled = false; $("screenUniverse").disabled = false; discovery.ready(state.universe); render(); }
   })();
   render();
-  return { isRunning: () => state.running, render };
+  return { isRunning: () => state.running || discovery.isRunning(), render: () => { render(); discovery.render(); } };
 }

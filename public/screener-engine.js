@@ -62,7 +62,7 @@ export function growthCheck(quarters, mode = "qoq", required = 3) {
 }
 
 export function latestFinancialRatio(raw) {
-  return (raw || []).map(row => ({ period: String(row.stac_yymm || ""), reserveRatio: number(row.rsrv_rate), debtRatio: number(row.lblt_rate) }))
+  return (raw || []).map(row => ({ period: String(row.stac_yymm || ""), reserveRatio: number(row.rsrv_rate), debtRatio: number(row.lblt_rate), roe: number(row.roe_val) }))
     .filter(row => shiftPeriod(row.period, 0)).sort((a, b) => b.period.localeCompare(a.period))[0] || null;
 }
 

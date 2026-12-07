@@ -270,3 +270,6 @@
   .r-button { padding-inline: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .radar-app * { scroll-behavior: auto !important; } }
+.radar-app .r-discovery-actions { display:flex; flex-wrap:wrap; gap:10px; margin:16px 0; }
+.radar-app .r-discovery-advanced { margin-top:32px; padding-top:20px; border-top:1px solid var(--r-line); }
+.radar-app .r-discovery-advanced > summary { cursor:pointer; font-weight:700; margin-bottom:20px; color:var(--r-muted); }

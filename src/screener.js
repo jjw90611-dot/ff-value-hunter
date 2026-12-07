@@ -96,7 +96,7 @@ async function universe(env, s) {
   });
 }
 
-async function scanStock(env, code, filters, services, refreshPrice) {
+async function scanStock(env, code, filters, services, refreshPrice, options = {}) {
   const record = { code, ratio: null, quarters: [], quartersLoaded: false, quoteLoaded: false, foreignLoaded: false, errors: [], errorDetails: [], cacheHits: 0, providerReads: 0 };
   const read = async (name, seconds, fn, refresh = false) => {
     try {
@@ -104,7 +104,7 @@ async function scanStock(env, code, filters, services, refreshPrice) {
       if (result.cached) record.cacheHits++;
       return result;
     } catch (error) {
-      const detail = kisFailure(error, name);
+      const detail = kisFailure(error, name, env);
       const label = name === "ratios" ? "재무비율" : name === "quarters" ? "분기 손익" : name === "quote" ? "시세" : name === "identity" ? "결산월" : "외국인 수급";
       record.errorDetails.push(detail);
       record.errors.push(`${label}: ${detail.message}${detail.code ? ` (${detail.code})` : ""}${detail.httpStatus ? ` [HTTP ${detail.httpStatus}]` : ""}`);
@@ -112,16 +112,27 @@ async function scanStock(env, code, filters, services, refreshPrice) {
     }
   };
   const today = seoulDate();
-  const ratios = await read("ratios", 21600, async () => {
-    const res = await services.kisFinancialRatio(env, code, "1");
-    return latestFinancialRatio(kisRows(res.output).filter(row => String(row.stac_yymm || "") <= today.slice(0, 6)));
+  const ratios = options.skipRatios ? null : await read("ratios", 21600, async () => {
+    let res;
+    try { res = await services.kisFinancialRatio(env, code, "1"); }
+    catch (error) {
+      if (kisFailure(error, "ratios", env).systemic) throw error;
+      res = await services.kisFinancialRatio(env, code, "0"); record.ratioFallback = "annual";
+    }
+    const parse = data => latestFinancialRatio(kisRows(data.output).filter(row => String(row.stac_yymm || "") <= today.slice(0, 6)));
+    let ratio = parse(res);
+    if (record.ratioFallback !== "annual" && (!Number.isFinite(ratio?.reserveRatio) || !Number.isFinite(ratio?.debtRatio))) {
+      ratio = parse(await services.kisFinancialRatio(env, code, "0")); record.ratioFallback = "annual";
+    }
+    return ratio;
   });
   record.ratio = ratios?.data || null; record.ratioAt = ratios?.fetchedAt || null;
-  if (financialGate(record.ratio, filters) !== true) return { ...record, screening: evaluateScreen(record, filters) };
+  if (!options.relaxed && financialGate(record.ratio, filters) !== true) return { ...record, screening: evaluateScreen(record, filters) };
+  if (record.errorDetails.some(detail => detail.systemic)) return { ...record, screening: evaluateScreen(record, filters) };
 
   const results = await Promise.allSettled([
     read("quote", 300, async () => (await services.kisCurrentPrice(env, code)).output || {}, refreshPrice),
-    read("quarters", 21600, async () => {
+    options.skipQuarters ? null : read("quarters", 21600, async () => {
       const result = await services.kisIncomeStatement(env, code, "1");
       return kisRows(result.output).filter(row => /^\d{6}$/.test(String(row.stac_yymm || "")) && row.stac_yymm <= today.slice(0, 6))
         .map(row => ({ stac_yymm: row.stac_yymm, sale_account: row.sale_account, bsop_prti: row.bsop_prti }));
@@ -139,7 +150,7 @@ async function scanStock(env, code, filters, services, refreshPrice) {
   if (income && month) { record.quarters = standaloneQuarters(income.data, month); record.quartersLoaded = record.quarters.length > 0; record.quartersAt = income.fetchedAt; }
   if (!month) record.errors.push("결산월 미확인 · 개별 분기 환산 보류");
   if (quote) { Object.assign(record, priceRange(quote.data)); record.quoteLoaded = true; record.quoteAt = quote.fetchedAt; }
-  if (evaluateScreen(record, filters).pass !== true) return { ...record, screening: evaluateScreen(record, filters) };
+  if ((!options.relaxed && evaluateScreen(record, filters).pass !== true) || record.errorDetails.some(detail => detail.systemic)) return { ...record, screening: evaluateScreen(record, filters) };
 
   const investor = await read("investors", 300, async () => foreignTotals(kisRows((await services.kisInvestor(env, code)).output), today), refreshPrice);
   if (investor) { Object.assign(record, investor.data); record.foreignLoaded = true; record.foreignAt = investor.fetchedAt; }
@@ -149,13 +160,18 @@ async function scanStock(env, code, filters, services, refreshPrice) {
 export async function handleScreener(request, env, services) {
   const path = new URL(request.url).pathname.slice("/api/screener".length);
   try {
+    if (path === "/discovery") {
+      if (request.method !== "GET") fail("GET 요청만 지원합니다.", 405);
+      return json({ ok: true, ...bundledUniverse, total: bundledUniverse.stocks.length, fetchedAt: bundledUniverse.generatedAt,
+        counts: { KOSPI: bundledUniverse.stocks.filter(stock => stock.market === "KOSPI").length, KOSDAQ: bundledUniverse.stocks.filter(stock => stock.market === "KOSDAQ").length }, note: "공식 KIS 마스터의 기초 실적 · 분기 성장/유보율/부채/52주/수급은 정밀 조회 전까지 미확인" });
+    }
     services.requireEnv(env, ["KIS_APP_KEY", "KIS_APP_SECRET"]);
     if (path === "/universe") {
       if (request.method !== "GET") fail("GET 요청만 지원합니다.", 405);
       const result = await universe(env, services);
       return json({ ok: true, ...result.data, fetchedAt: result.fetchedAt, cached: result.cached });
     }
-    if (path === "/batch") {
+    if (path === "/batch" || path === "/enrich") {
       if (request.method !== "POST") fail("POST 요청만 지원합니다.", 405);
       if (!request.headers.get("content-type")?.startsWith("application/json")) fail("JSON 요청이 필요합니다.", 415);
       const text = await request.text();
@@ -167,14 +183,14 @@ export async function handleScreener(request, env, services) {
       const records = [];
       // Two stocks in flight; all KIS calls still share the account's global request limiter.
       for (let i = 0; i < codes.length; i += 2) {
-        const result = await Promise.allSettled(codes.slice(i, i + 2).map(code => scanStock(env, code, filters, services, input.refreshPrice === true)));
+        const result = await Promise.allSettled(codes.slice(i, i + 2).map(code => scanStock(env, code, filters, services, input.refreshPrice === true, { relaxed: path === "/enrich", skipRatios: path === "/enrich" && input.skipRatios === true, skipQuarters: path === "/enrich" && input.skipQuarters === true })));
         for (const [j, item] of result.entries()) records.push(item.status === "fulfilled" ? item.value : {
-          code: codes[i + j], errors: ["종목 자료 처리 실패"], errorDetails: [kisFailure(item.reason, "stock")], ratio: null, quarters: [],
+          code: codes[i + j], errors: ["종목 자료 처리 실패"], errorDetails: [kisFailure(item.reason, "stock", env)], ratio: null, quarters: [],
         });
       }
       const systemic = records.flatMap(record => record.errorDetails || []).find(detail => detail.systemic);
       const allFailed = records.every(record => !record.ratio && record.errors?.length);
-      const halt = systemic || (allFailed ? { kind: "financial_failure", message: "재무비율 조회가 연속 실패해 전체 조회를 중단했습니다. 아래 오류를 확인한 뒤 다시 조회하세요." } : null);
+      const halt = systemic || (allFailed && path !== "/enrich" ? { kind: "financial_failure", message: `재무비율 연속 실패로 중단했습니다. ${records[0].errors[0]}` } : null);
       return json({ ok: true, records, filters, halt, fetchedAt: new Date().toISOString() });
     }
     return json({ ok: false, error: "지원하지 않는 전체시장 API입니다." }, 404);

@@ -1,5 +1,5 @@
 // Return a useful diagnosis without echoing provider bodies, URLs or credentials.
-export function kisFailure(error, stage) {
+export function kisFailure(error, stage, env = {}) {
   const raw = String(error?.message || "");
   const candidate = String(error?.providerCode || raw.match(/\b(?:EGW|IGW|APBK|OPSQ)\d{4,8}\b/i)?.[0] || "").toUpperCase();
   const code = /^[A-Z]{2,6}\d{4,8}$/.test(candidate) ? candidate : null;
@@ -22,7 +22,15 @@ export function kisFailure(error, stage) {
   } else if (error?.name === "TypeError" || /응답 형식|JSON이 아닌/.test(raw)) {
     kind = "response"; message = "KIS 응답 형식을 해석하지 못했습니다. 응답 필드와 형식을 확인해야 합니다.";
   }
-  return { stage, code, httpStatus, kind, message, systemic, retryAfterSeconds };
+  const clean = value => {
+    let text = String(value || "");
+    for (const secret of Object.values(env)) if (typeof secret === "string" && secret.length >= 8) text = text.replaceAll(secret, "[숨김]");
+    return text.replace(/Bearer\s+\S+/gi, "Bearer [숨김]").replace(/https?:\/\/\S+/g, "[주소]").replace(/[A-Za-z0-9_.\/-]{24,}/g, "[숨김]").replace(/[\r\n\t]/g, " ").slice(0, 180);
+  };
+  const exception = ["ReferenceError", "TypeError", "SyntaxError", "RangeError", "TimeoutError"].includes(error?.name) ? error.name : "Error";
+  const cause = clean(error?.providerMessage || (["ReferenceError", "TypeError", "SyntaxError"].includes(exception) ? raw : ""));
+  if (cause && !systemic) message += ` 원인: ${cause}`;
+  return { stage, code, httpStatus, kind, message, cause: cause || null, exception, systemic, retryAfterSeconds };
 }
 
 export function kisRows(output) {

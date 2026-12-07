@@ -94,7 +94,7 @@ const KOSDAQ_WIDTHS = [
   1,1,
 ];
 
-function parseMasterText(text, market) {
+export function parseMasterText(text, market) {
   const widths = market === "KOSPI" ? KOSPI_WIDTHS : KOSDAQ_WIDTHS;
   // 공식 파서는 줄바꿈을 포함해 KOSPI 228/KOSDAQ 222자를 자릅니다. 여기서는 줄바꿈 제거 후 처리하므로 실제 고정폭 합(227/221)을 사용합니다.
   const fixedLength = widths.reduce((sum, width) => sum + width, 0);
@@ -158,16 +158,16 @@ function baseMasterItem(code, name, market, large, medium, small, revenue, opera
     revenue: masterNumber(revenue),
     operatingIncome: masterNumber(operatingIncome),
     netIncome: masterNumber(netIncome),
-    roe: masterNumber(roe, true),
+    roe: masterNumber(roe),
     refYm: String(refYm || "").trim(),
     marketCap: masterNumber(marketCap),
   };
 }
 
-function masterNumber(value, decimal = false) {
+function masterNumber(value) {
   const s = String(value || "").replace(/,/g, "").trim();
   if (!s || !/^-?\d+(\.\d+)?$/.test(s)) return null;
   const n = Number(s);
   if (!Number.isFinite(n)) return null;
-  return decimal ? n / 100 : n;
+  return n;
 }

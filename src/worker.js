@@ -656,7 +656,7 @@ async function fetchJson(url, options = {}, label = "API") {
     throw Object.assign(new Error(`${label}가 JSON이 아닌 응답을 반환했습니다 (HTTP ${res.status}): ${sanitizeText(text.slice(0, 220))}`), { httpStatus: res.status });
   }
   if (!res.ok) {
-    throw Object.assign(new Error(`${label} HTTP ${res.status}: ${sanitizeText(data?.msg1 || data?.error_description || data?.message || JSON.stringify(data).slice(0, 220))}`), { httpStatus: res.status, providerCode: data?.msg_cd || data?.error_code });
+    throw Object.assign(new Error(`${label} HTTP ${res.status}: ${sanitizeText(data?.msg1 || data?.error_description || data?.message || JSON.stringify(data).slice(0, 220))}`), { httpStatus: res.status, providerCode: data?.msg_cd || data?.error_code, providerMessage: data?.msg1 || data?.error_description || data?.message });
   }
   return data;
 }
@@ -792,7 +792,7 @@ async function kisGet(env, path, trId, params) {
       }, `KIS ${path}`));
 
       if (data.rt_cd && data.rt_cd !== "0") {
-        throw Object.assign(new Error(`KIS 오류 ${data.msg_cd || data.rt_cd}: ${sanitizeText(data.msg1 || "unknown error")}`), { providerCode: data.msg_cd });
+        throw Object.assign(new Error(`KIS 오류 ${data.msg_cd || data.rt_cd}: ${sanitizeText(data.msg1 || "unknown error")}`), { providerCode: data.msg_cd, providerMessage: data.msg1 });
       }
       return data;
     } catch (error) {
