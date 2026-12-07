@@ -1,6 +1,7 @@
 import { seoulDate } from "../public/radar-engine.js";
 import { validateScreen, standaloneQuarters, fiscalMonth, latestFinancialRatio, financialGate, evaluateScreen, priceRange, foreignTotals } from "../public/screener-engine.js";
 import bundledUniverse from "./data/stock-universe.json" with { type: "json" };
+import { kisFailure, kisRows } from "./kis-errors.js";
 
 const memory = new Map(), pending = new Map();
 const PREFIX = "https://ff-value-hunter-cache.local/full-market-v1/";
@@ -96,18 +97,24 @@ async function universe(env, s) {
 }
 
 async function scanStock(env, code, filters, services, refreshPrice) {
-  const record = { code, ratio: null, quarters: [], quartersLoaded: false, quoteLoaded: false, foreignLoaded: false, errors: [], cacheHits: 0, providerReads: 0 };
+  const record = { code, ratio: null, quarters: [], quartersLoaded: false, quoteLoaded: false, foreignLoaded: false, errors: [], errorDetails: [], cacheHits: 0, providerReads: 0 };
   const read = async (name, seconds, fn, refresh = false) => {
     try {
-      const result = await cache(env, `${name}:${code}`, seconds, fn, refresh);
-      if (result.cached) record.cacheHits++; else record.providerReads++;
+      const result = await cache(env, `${name}:${code}`, seconds, () => { record.providerReads++; return fn(); }, refresh);
+      if (result.cached) record.cacheHits++;
       return result;
-    } catch { record.errors.push(`${name === "ratios" ? "재무비율" : name === "quarters" ? "분기 손익" : name === "quote" ? "시세" : name === "identity" ? "결산월" : "외국인 수급"} 조회 실패`); return null; }
+    } catch (error) {
+      const detail = kisFailure(error, name);
+      const label = name === "ratios" ? "재무비율" : name === "quarters" ? "분기 손익" : name === "quote" ? "시세" : name === "identity" ? "결산월" : "외국인 수급";
+      record.errorDetails.push(detail);
+      record.errors.push(`${label}: ${detail.message}${detail.code ? ` (${detail.code})` : ""}${detail.httpStatus ? ` [HTTP ${detail.httpStatus}]` : ""}`);
+      return null;
+    }
   };
   const today = seoulDate();
   const ratios = await read("ratios", 21600, async () => {
     const res = await services.kisFinancialRatio(env, code, "1");
-    return latestFinancialRatio((res.output || []).filter(row => String(row.stac_yymm || "") <= today.slice(0, 6)));
+    return latestFinancialRatio(kisRows(res.output).filter(row => String(row.stac_yymm || "") <= today.slice(0, 6)));
   });
   record.ratio = ratios?.data || null; record.ratioAt = ratios?.fetchedAt || null;
   if (financialGate(record.ratio, filters) !== true) return { ...record, screening: evaluateScreen(record, filters) };
@@ -116,7 +123,7 @@ async function scanStock(env, code, filters, services, refreshPrice) {
     read("quote", 300, async () => (await services.kisCurrentPrice(env, code)).output || {}, refreshPrice),
     read("quarters", 21600, async () => {
       const result = await services.kisIncomeStatement(env, code, "1");
-      return (result.output || []).filter(row => /^\d{6}$/.test(String(row.stac_yymm || "")) && row.stac_yymm <= today.slice(0, 6))
+      return kisRows(result.output).filter(row => /^\d{6}$/.test(String(row.stac_yymm || "")) && row.stac_yymm <= today.slice(0, 6))
         .map(row => ({ stac_yymm: row.stac_yymm, sale_account: row.sale_account, bsop_prti: row.bsop_prti }));
     }),
   ]);
@@ -134,7 +141,7 @@ async function scanStock(env, code, filters, services, refreshPrice) {
   if (quote) { Object.assign(record, priceRange(quote.data)); record.quoteLoaded = true; record.quoteAt = quote.fetchedAt; }
   if (evaluateScreen(record, filters).pass !== true) return { ...record, screening: evaluateScreen(record, filters) };
 
-  const investor = await read("investors", 300, async () => foreignTotals((await services.kisInvestor(env, code)).output || [], today), refreshPrice);
+  const investor = await read("investors", 300, async () => foreignTotals(kisRows((await services.kisInvestor(env, code)).output), today), refreshPrice);
   if (investor) { Object.assign(record, investor.data); record.foreignLoaded = true; record.foreignAt = investor.fetchedAt; }
   return { ...record, screening: evaluateScreen(record, filters) };
 }
@@ -161,9 +168,14 @@ export async function handleScreener(request, env, services) {
       // Two stocks in flight; all KIS calls still share the account's global request limiter.
       for (let i = 0; i < codes.length; i += 2) {
         const result = await Promise.allSettled(codes.slice(i, i + 2).map(code => scanStock(env, code, filters, services, input.refreshPrice === true)));
-        for (const [j, item] of result.entries()) records.push(item.status === "fulfilled" ? item.value : { code: codes[i + j], errors: ["종목 조회 실패"], ratio: null, quarters: [] });
+        for (const [j, item] of result.entries()) records.push(item.status === "fulfilled" ? item.value : {
+          code: codes[i + j], errors: ["종목 자료 처리 실패"], errorDetails: [kisFailure(item.reason, "stock")], ratio: null, quarters: [],
+        });
       }
-      return json({ ok: true, records, filters, fetchedAt: new Date().toISOString() });
+      const systemic = records.flatMap(record => record.errorDetails || []).find(detail => detail.systemic);
+      const allFailed = records.every(record => !record.ratio && record.errors?.length);
+      const halt = systemic || (allFailed ? { kind: "financial_failure", message: "재무비율 조회가 연속 실패해 전체 조회를 중단했습니다. 아래 오류를 확인한 뒤 다시 조회하세요." } : null);
+      return json({ ok: true, records, filters, halt, fetchedAt: new Date().toISOString() });
     }
     return json({ ok: false, error: "지원하지 않는 전체시장 API입니다." }, 404);
   } catch (error) { return json({ ok: false, error: error.status ? error.message : "전체시장 조회 실패. API 연결 상태를 확인하세요." }, error.status || 502); }

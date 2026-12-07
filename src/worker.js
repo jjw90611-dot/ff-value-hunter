@@ -12,7 +12,7 @@ const UNIVERSE_CACHE_PREFIX = "https://ff-value-hunter-cache.local/stock-univers
 const SECTOR_TREND_CACHE_PREFIX = "https://ff-value-hunter-cache.local/sector-trend-v11/";
 const KRX_MARKET_CACHE_URL = "https://ff-value-hunter-cache.local/krx-market-v11";
 const KRX_FAILURE_CACHE_URL = "https://ff-value-hunter-cache.local/krx-failure-v11";
-const KIS_TOKEN_CACHE_URL = "https://ff-value-hunter-token-cache.local/kis-access-token-v3";
+const KIS_TOKEN_CACHE_PREFIX = "https://ff-value-hunter-token-cache.local/kis-access-token-v4/";
 const DART_CORP_CACHE_URL = "https://ff-value-hunter-cache.local/dart-corp-map-v11";
 
 const REQUIRED_BINDINGS = [
@@ -24,8 +24,9 @@ const REQUIRED_BINDINGS = [
   "ECOS_API_KEY",
 ];
 
-let kisTokenCache = null;
-let kisTokenPromise = null;
+const kisTokenCache = new Map();
+const kisTokenPromises = new Map();
+const kisTokenFailures = new Map();
 const kisSchedule = createKisScheduler({ interval: 200, concurrency: 4 });
 
 export default {
@@ -652,18 +653,23 @@ async function fetchJson(url, options = {}, label = "API") {
   try {
     data = JSON.parse(text);
   } catch {
-    throw new Error(`${label}가 JSON이 아닌 응답을 반환했습니다 (HTTP ${res.status}): ${sanitizeText(text.slice(0, 220))}`);
+    throw Object.assign(new Error(`${label}가 JSON이 아닌 응답을 반환했습니다 (HTTP ${res.status}): ${sanitizeText(text.slice(0, 220))}`), { httpStatus: res.status });
   }
   if (!res.ok) {
-    throw new Error(`${label} HTTP ${res.status}: ${sanitizeText(data?.msg1 || data?.error_description || data?.message || JSON.stringify(data).slice(0, 220))}`);
+    throw Object.assign(new Error(`${label} HTTP ${res.status}: ${sanitizeText(data?.msg1 || data?.error_description || data?.message || JSON.stringify(data).slice(0, 220))}`), { httpStatus: res.status, providerCode: data?.msg_cd || data?.error_code });
   }
   return data;
 }
 
-async function readPersistedKisToken() {
+async function kisTokenScope(env) {
+  const credentials = `${KIS_BASE}:${bindingValue(env, "KIS_APP_KEY")}:${bindingValue(env, "KIS_APP_SECRET")}`;
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(credentials)))].map(value => value.toString(16).padStart(2, "0")).join("");
+}
+
+async function readPersistedKisToken(scope) {
   try {
     if (typeof caches === "undefined" || !caches.default) return null;
-    const cached = await caches.default.match(new Request(KIS_TOKEN_CACHE_URL));
+    const cached = await caches.default.match(new Request(`${KIS_TOKEN_CACHE_PREFIX}${scope}`));
     if (!cached) return null;
     const data = await cached.json();
     if (!data?.token || !Number.isFinite(Number(data?.expiresAt))) return null;
@@ -674,7 +680,7 @@ async function readPersistedKisToken() {
   }
 }
 
-async function persistKisToken(token, expiresAt) {
+async function persistKisToken(scope, token, expiresAt) {
   try {
     if (typeof caches === "undefined" || !caches.default) return;
     const ttl = Math.max(60, Math.floor((expiresAt - Date.now()) / 1000));
@@ -684,21 +690,29 @@ async function persistKisToken(token, expiresAt) {
         "cache-control": `public, max-age=${ttl}`,
       },
     });
-    await caches.default.put(new Request(KIS_TOKEN_CACHE_URL), response);
+    await caches.default.put(new Request(`${KIS_TOKEN_CACHE_PREFIX}${scope}`), response);
   } catch {
     // Cache API를 사용할 수 없는 환경에서는 모듈 메모리 캐시만 사용합니다.
   }
 }
 
-async function kisToken(env) {
+async function kisToken(env, rejectedToken = null) {
+  const scope = await kisTokenScope(env);
   const now = Date.now();
-  if (kisTokenCache && kisTokenCache.expiresAt > now + 120_000) return kisTokenCache.token;
-  if (kisTokenPromise) return kisTokenPromise;
+  const current = kisTokenCache.get(scope);
+  if (current && current.expiresAt > now + 120_000 && current.token !== rejectedToken) return current.token;
+  if (kisTokenPromises.has(scope)) return kisTokenPromises.get(scope);
+  const recentFailure = kisTokenFailures.get(scope);
+  if (recentFailure?.until > now) throw recentFailure.error;
 
-  kisTokenPromise = (async () => {
-    const persisted = await readPersistedKisToken();
+  const work = (async () => {
+    if (rejectedToken) {
+      kisTokenCache.delete(scope);
+      try { if (typeof caches !== "undefined" && caches.default) await caches.default.delete(new Request(`${KIS_TOKEN_CACHE_PREFIX}${scope}`)); } catch { /* Skip the rejected persisted token even if eviction fails. */ }
+    }
+    const persisted = rejectedToken ? null : await readPersistedKisToken(scope);
     if (persisted) {
-      kisTokenCache = persisted;
+      kisTokenCache.set(scope, persisted);
       return persisted.token;
     }
 
@@ -706,6 +720,7 @@ async function kisToken(env) {
     try {
       data = await fetchJson(`${KIS_BASE}/oauth2/tokenP`, {
         method: "POST",
+        signal: AbortSignal.timeout(20000),
         headers: { "content-type": "application/json; charset=utf-8" },
         body: JSON.stringify({
           grant_type: "client_credentials",
@@ -716,26 +731,34 @@ async function kisToken(env) {
     } catch (error) {
       const msg = safeErrorMessage(error);
       if (/EGW00133|1분당 1회|접근토큰 발급 잠시 후/i.test(msg)) {
-        throw new Error("KIS 접근토큰 발급은 1분당 1회 제한이 있습니다. v0.4은 발급 토큰을 재사용하도록 보완했습니다. 직전에 토큰을 발급했다면 약 60초 후 한 번만 다시 시도하세요.");
+        throw Object.assign(new Error("KIS 접근토큰 발급은 1분당 1회 제한이 있습니다. 약 60초 후 다시 시도하세요."), { providerCode: "EGW00133", httpStatus: error.httpStatus });
       }
       throw error;
     }
 
     if (!data.access_token) {
-      throw new Error(`KIS 토큰 발급 실패: ${sanitizeText(data.error_description || data.msg1 || "access_token 없음")}`);
+      throw Object.assign(new Error(`KIS 토큰 발급 실패: ${sanitizeText(data.error_description || data.msg1 || "access_token 없음")}`), { providerCode: data.error_code || data.msg_cd });
     }
 
     const expiresIn = Number(data.expires_in || 82_800); // 공식 샘플은 접근토큰 유효기간을 1일로 관리
     const expiresAt = Date.now() + Math.max(600, Math.min(expiresIn - 180, 82_800)) * 1000;
-    kisTokenCache = { token: data.access_token, expiresAt };
-    await persistKisToken(data.access_token, expiresAt);
+    if (kisTokenCache.size >= 8) kisTokenCache.delete(kisTokenCache.keys().next().value);
+    kisTokenCache.set(scope, { token: data.access_token, expiresAt });
+    kisTokenFailures.delete(scope);
+    await persistKisToken(scope, data.access_token, expiresAt);
     return data.access_token;
   })();
+  kisTokenPromises.set(scope, work);
 
   try {
-    return await kisTokenPromise;
+    return await work;
+  } catch (error) {
+    const wait = /EGW00133|1분당 1회/.test(safeErrorMessage(error)) ? 60000 : 5000;
+    if (kisTokenFailures.size >= 8) kisTokenFailures.delete(kisTokenFailures.keys().next().value);
+    kisTokenFailures.set(scope, { until: Date.now() + wait, error });
+    throw error;
   } finally {
-    kisTokenPromise = null;
+    if (kisTokenPromises.get(scope) === work) kisTokenPromises.delete(scope);
   }
 }
 
@@ -748,14 +771,15 @@ function isKisRateLimitMessage(message) {
 }
 
 async function kisGet(env, path, trId, params) {
-  const token = await kisToken(env);
+  let token = await kisToken(env);
   const qs = new URLSearchParams(params);
   const url = `${KIS_BASE}${path}?${qs.toString()}`;
 
-  let lastError;
+  let lastError, renewedToken = false;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const data = await kisSchedule(() => fetchJson(url, {
+        signal: AbortSignal.timeout(20000),
         headers: {
           "content-type": "application/json; charset=utf-8",
           accept: "application/json,text/plain,*/*",
@@ -768,11 +792,16 @@ async function kisGet(env, path, trId, params) {
       }, `KIS ${path}`));
 
       if (data.rt_cd && data.rt_cd !== "0") {
-        throw new Error(`KIS 오류 ${data.msg_cd || data.rt_cd}: ${sanitizeText(data.msg1 || "unknown error")}`);
+        throw Object.assign(new Error(`KIS 오류 ${data.msg_cd || data.rt_cd}: ${sanitizeText(data.msg1 || "unknown error")}`), { providerCode: data.msg_cd });
       }
       return data;
     } catch (error) {
       lastError = error;
+      if (!renewedToken && attempt < 2 && (/EGW00121|EGW00123|만료.*token|유효하지.*token|invalid.*token|expired.*token/i.test(safeErrorMessage(error)))) {
+        renewedToken = true;
+        token = await kisToken(env, token);
+        continue;
+      }
       if (!isKisRateLimitMessage(safeErrorMessage(error)) || attempt >= 2) break;
       await sleep(1100 * (attempt + 1));
     }

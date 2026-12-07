@@ -7,7 +7,7 @@ export function initScreener({ root, api, onCompany, onWatch, isWatched, canStar
   const fmt = (v, d = 0) => v === null || v === undefined || !Number.isFinite(Number(v)) ? "—" : Number(v).toLocaleString("ko-KR", { maximumFractionDigits: d });
   const date = value => /^\d{6,8}$/.test(value || "") ? `${value.slice(0, 4)}.${value.slice(4, 6)}${value.length === 8 ? `.${value.slice(6)}` : ""}` : "—";
   const time = value => value && Number.isFinite(new Date(value).getTime()) ? new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" }).format(new Date(value)) : "—";
-  const state = { universe: null, records: new Map(), running: false, stopped: false, filters: { ...DEFAULT_SCREEN }, expanded: null, page: 0, storageWarning: "", ready: false };
+  const state = { universe: null, records: new Map(), running: false, stopped: false, halt: null, filters: { ...DEFAULT_SCREEN }, expanded: null, page: 0, storageWarning: "", ready: false };
   let dbPromise;
   const db = () => dbPromise ||= new Promise((resolve, reject) => {
     const request = indexedDB.open("ff-market-screener-v1", 1);
@@ -38,7 +38,7 @@ export function initScreener({ root, api, onCompany, onWatch, isWatched, canStar
       <button id="screenRun" type="submit" class="r-button r-button-primary" disabled>전체 조건검색 / 이어서 조회</button><button id="screenStop" type="button" class="r-button" hidden>중지</button>
     </form>
     <p class="r-footnote">기본 조건: 매출·영업이익 모두 3회 연속 증가, 유보율 1,000% 이상, 부채비율 150% 이하, 최근 분기 영업흑자. 모두 변경할 수 있습니다. QoQ 3회 비교에는 개별 4개 분기가 필요합니다. KIS 누적 손익은 결산월을 확인해 개별 분기로 환산합니다.</p>
-    <div class="r-screen-speed"><b>빠른 목록 → 재무 조건 → 분기 성장 → 통과 기업의 시세·수급</b><span>재무 자료 6시간 캐시 · 동시 처리 제한 · 실패 종목 재시도 · 중지 후 이어보기</span></div>
+    <div class="r-screen-speed"><b>처음 2종목 연결 확인 → 재무 조건 → 분기 성장 → 통과 기업 시세·수급</b><span>연결 실패 시 자동 중단 · 재무 6시간 캐시 · 실패 종목 재시도 · 중지 후 이어보기</span></div>
     <div id="screenMessage" class="r-message" role="status" aria-live="polite" hidden></div>
     <div id="screenProgress" class="r-progress" hidden><div><b id="screenProgressText">조회 준비</b><span id="screenProgressPct">0%</span></div><progress id="screenProgressBar" max="100" value="0" aria-label="전체시장 기업 선별 진행률"></progress></div>
     <div id="screenStats" class="r-summary-grid"></div>
@@ -62,7 +62,8 @@ export function initScreener({ root, api, onCompany, onWatch, isWatched, canStar
   function render() {
     const all = records(), found = matching(), scanned = all.filter(r => state.records.has(r.code));
     const incomplete = scanned.filter(r => r.evaluation.pass === null || r.errors?.length || (r.evaluation.pass === true && (r.position52 === null || r[$("screenForeign").value] === null))).length;
-    $("screenStats").innerHTML = [["조회 대상", members().length], ["자료 확인", scanned.length], ["조건 충족", all.filter(r => r.evaluation.pass === true).length], ["자료 부족 / 오류", incomplete]].map(([k, v]) => `<div class="r-mini-card"><span>${k}</span><b>${fmt(v)}종목</b></div>`).join("");
+    const financials = scanned.filter(r => Number.isFinite(r.ratio?.reserveRatio) && Number.isFinite(r.ratio?.debtRatio)).length;
+    $("screenStats").innerHTML = [["조회 대상", members().length], ["재무비율 확인", financials], ["조건 충족", all.filter(r => r.evaluation.pass === true).length], ["자료 부족 / 오류", incomplete]].map(([k, v]) => `<div class="r-mini-card"><span>${k}</span><b>${fmt(v)}종목</b></div>`).join("");
     $("screenCoverage").textContent = state.universe ? `전체 목록 ${fmt(state.universe.total)}종목 · 코스피 ${fmt(state.universe.counts.KOSPI)} · 코스닥 ${fmt(state.universe.counts.KOSDAQ)} · ${state.universe.complete ? "두 시장 목록 확인" : "일부 시장 미확인"} · 조회 ${time(state.universe.fetchedAt)} KST. ${Object.entries(state.universe.sources || {}).map(([market, source]) => `${market}: ${source}`).join(" / ")}. ${state.universe.warnings.join(" ")} ${state.storageWarning}` : "테마 25종목 제한 없이 제공처의 코스피·코스닥 전체 목록을 조회합니다.";
     state.page = Math.max(0, Math.min(state.page, Math.ceil(found.length / 100) - 1));
     const page = found.slice(state.page * 100, (state.page + 1) * 100), foreign = $("screenForeign").value;
@@ -71,7 +72,7 @@ export function initScreener({ root, api, onCompany, onWatch, isWatched, canStar
       let text = `<tr><td><button class="r-star ${isWatched(row.code) ? "active" : ""}" data-screen-watch="${row.code}" aria-label="${escape(row.name)} 관심 종목 ${isWatched(row.code) ? "해제" : "추가"}">${isWatched(row.code) ? "★" : "☆"}</button></td><td><button class="r-stock-name" data-screen-expand="${row.code}">${escape(row.name)}</button><small>${row.code} · ${row.market}</small></td><td><b class="r-ok">${growth.streak}회 이상</b><small>${state.filters.growthMode.toUpperCase()} · ${date(growth.latestPeriod)}</small></td><td>${fmt(row.ratio.reserveRatio, 1)}%</td><td>${fmt(row.ratio.debtRatio, 1)}%<small>${date(row.ratio.period)}</small></td><td>${fmt(row.price)}원<small>${time(row.quoteAt)} KST</small></td><td>${fmt(row.low52)} / ${fmt(row.high52)}</td><td>${fmt(row.position52, 2)}%<small>저가 대비 ${fmt(row.distanceLow, 2)}%</small></td><td class="${row[foreign] > 0 ? "r-up" : row[foreign] < 0 ? "r-down" : ""}">${fmt(row[foreign])}<small>기준 ${date(row.foreignAsOf)}</small></td><td><button class="r-button r-button-quiet" data-screen-company="${row.code}">기업 검증</button></td></tr>`;
       if (state.expanded === row.code) text += `<tr><td colspan="10"><div class="r-screen-evidence"><b>${escape(row.name)} · 누적 손익을 개별 분기로 환산 · ${row.fiscalMonth}월 결산</b><table class="r-table"><thead><tr><th>분기 결산월</th><th>개별 매출액</th><th>개별 영업이익</th></tr></thead><tbody>${row.quarters.slice(-8).reverse().map(q => `<tr><td>${date(q.period)}</td><td>${fmt(q.revenue, 2)}</td><td>${fmt(q.operatingIncome, 2)}</td></tr>`).join("")}</tbody></table><p class="r-footnote">금액 단위는 KIS 손익 원자료 기준. ${escape((row.errors || []).join(" · "))}</p></div></td></tr>`;
       return text;
-    }).join("") || '<tr><td colspan="10" class="r-table-empty">아직 확인된 조건 충족 기업이 없습니다. 전체 조건검색을 시작하거나 조건을 변경하세요.</td></tr>';
+    }).join("") || `<tr><td colspan="10" class="r-table-empty">${scanned.length && !financials && incomplete ? "재무자료 조회 실패·부족으로 조건을 판단할 수 없습니다. 아래 오류를 확인한 뒤 다시 조회하세요." : "아직 확인된 조건 충족 기업이 없습니다. 전체 조건검색을 시작하거나 조건과 실적 기준을 확인하세요."}</td></tr>`;
     $("screenPageInfo").textContent = `${fmt(found.length)}종목 · ${found.length ? state.page * 100 + 1 : 0}~${Math.min((state.page + 1) * 100, found.length)} 표시`;
     $("screenPrev").disabled = state.page === 0; $("screenNext").disabled = (state.page + 1) * 100 >= found.length;
     $("screenResultMeta").textContent = `${state.filters.consecutive}회 연속 ${state.filters.growthMode.toUpperCase()} 동반 증가 · 유보율 ${fmt(state.filters.minReserve)}% 이상 · 부채비율 ${fmt(state.filters.maxDebt)}% 이하${state.filters.positiveProfit ? " · 최근 영업흑자" : ""}`;
@@ -93,8 +94,8 @@ export function initScreener({ root, api, onCompany, onWatch, isWatched, canStar
     if (state.running) return;
     if (!canStart()) { message("진행 중인 테마 스캔을 마친 뒤 전체시장 조건검색을 시작하세요."); return; }
     try { state.filters = readFilters(); } catch (error) { message(error.message, true); return; }
-    state.running = true; state.stopped = false; lock(true);
-    let done = 0, cacheHits = 0, reads = 0, errors = 0;
+    state.running = true; state.stopped = false; state.halt = null; lock(true);
+    let done = 0, cacheHits = 0, reads = 0, errors = 0, failedBatches = 0;
     const started = Date.now();
     try {
       if (!state.universe) await fetchUniverse();
@@ -102,26 +103,45 @@ export function initScreener({ root, api, onCompany, onWatch, isWatched, canStar
       const queue = selected.filter(stock => refreshPrice ? evaluateScreen(state.records.get(stock.code), state.filters).pass === true : needsScreenFetch(state.records.get(stock.code), state.filters));
       if (!queue.length) { render(); message("저장된 자료로 조건을 적용했습니다. 최신 가격이 필요하면 ‘통과 기업 시세·수급 갱신’을 누르세요."); return; }
       $("screenProgress").hidden = false; $("screenProgressBar").value = 0; $("screenProgressPct").textContent = "0%";
-      message("재무비율부터 확인하고 통과 기업의 분기 실적과 수급을 조회합니다. 최초 조회는 API 호출 제한에 따라 시간이 필요합니다.");
+      message("처음 2종목의 KIS 연결과 재무 응답을 확인한 뒤 전체 검색을 진행합니다.");
+      const halt = detail => {
+        state.stopped = true; state.halt ||= detail;
+        message(state.halt.message, true); root.querySelector("details.r-errors").open = true;
+      };
+      const processBatch = async (batch, preflight = false) => {
+        try {
+          const result = await api("/batch", { codes: batch.map(r => r.code), filters: state.filters, refreshPrice });
+          for (const row of result.records) { state.records.set(row.code, row); cacheHits += row.cacheHits || 0; reads += row.providerReads || 0; if (row.errors?.length) errors++; }
+          failedBatches = 0;
+          const noFinancials = result.records.length && result.records.every(row => !row.ratio && row.errors?.length);
+          if (result.halt || noFinancials) halt(result.halt || { message: "재무비율 조회가 연속 실패해 중단했습니다. 아래 오류를 확인한 뒤 다시 조회하세요." });
+        } catch (error) {
+          errors += batch.length; failedBatches++;
+          if (preflight || [400, 401, 403, 429].includes(error.status) || failedBatches >= 2) halt({ message: `조회 연결 실패로 중단했습니다. ${error.message}` });
+          else message(error.message, true);
+        }
+        done += batch.length;
+        const percent = Math.round(done / queue.length * 100), minutes = done ? Math.ceil((Date.now() - started) / done * (queue.length - done) / 60000) : null;
+        $("screenProgressBar").value = percent; $("screenProgressPct").textContent = `${percent}%`;
+        $("screenProgressText").textContent = `이번 시도 ${done}/${queue.length} · 캐시 ${cacheHits} · 제공처 조회 시도 ${reads} · 오류 ${errors}${minutes && !state.stopped ? ` · 남은 시간 약 ${minutes}분` : ""}`;
+        render(); if (done % 16 === 0 || done === queue.length || state.stopped) await save();
+      };
       let next = 0;
+      if (!state.stopped) { next = Math.min(2, queue.length); await processBatch(queue.slice(0, next), true); }
       const worker = async () => {
         while (next < queue.length && !state.stopped) {
           const batch = queue.slice(next, next + 2); next += batch.length;
-          try {
-            const result = await api("/batch", { codes: batch.map(r => r.code), filters: state.filters, refreshPrice });
-            for (const row of result.records) { state.records.set(row.code, row); cacheHits += row.cacheHits || 0; reads += row.providerReads || 0; if (row.errors?.length) errors++; }
-          } catch (error) { errors += batch.length; message(error.message, true); if ([401, 403, 429].includes(error.status)) state.stopped = true; }
-          done += batch.length;
-          const percent = Math.round(done / queue.length * 100), minutes = done ? Math.ceil((Date.now() - started) / done * (queue.length - done) / 60000) : null;
-          $("screenProgressBar").value = percent; $("screenProgressPct").textContent = `${percent}%`;
-          $("screenProgressText").textContent = `이번 조회 ${done}/${queue.length} · 캐시 ${cacheHits} · 제공처 요청 ${reads} · 일부 오류 ${errors}${minutes ? ` · 남은 시간 약 ${minutes}분` : ""}`;
-          render(); if (done % 16 === 0 || done === queue.length || state.stopped) await save();
+          await processBatch(batch);
         }
       };
-      await Promise.allSettled([worker(), worker()]);
-      $("screenProgressText").textContent = `${state.stopped ? "중지됨 · 이어서 조회 가능" : "조회 종료"} · 이번 처리 ${done}/${queue.length} · 캐시 ${cacheHits} · 제공처 요청 ${reads} · 일부 오류 ${errors}`;
+      await Promise.all([worker(), worker()]);
+      $("screenProgressText").textContent = `${state.halt ? "연결 오류로 중단 · 이어서 조회 가능" : state.stopped ? "중지됨 · 이어서 조회 가능" : "조회 종료"} · 이번 시도 ${done}/${queue.length} · 캐시 ${cacheHits} · 제공처 조회 시도 ${reads} · 오류 ${errors}`;
+      if (!state.halt) {
+        const unknown = records().filter(row => state.records.has(row.code) && row.evaluation.pass === null).length;
+        message(state.stopped ? "현재까지의 결과를 저장했습니다. 다시 조회하면 이어서 처리합니다." : errors || unknown ? `조회 종료 · 오류 ${errors}종목 · 판단 보류 ${unknown}종목. 자료가 없는 기업은 조건 미충족으로 판단하지 않습니다.` : "조회가 끝났습니다. 확인된 재무자료로 조건을 적용했습니다.", errors > 0);
+      }
       await save();
-    } catch (error) { message(error.message, true); }
+    } catch (error) { state.stopped = true; message(error.message, true); }
     finally { state.running = false; lock(false); render(); }
   }
   $("screenUniverse").addEventListener("click", () => fetchUniverse().catch(error => message(error.message, true)));

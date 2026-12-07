@@ -34,6 +34,38 @@ test("blocked market sources still show the official directory with a visible sn
   expect(errors).toEqual([]);
 });
 
+test("failed finance preflight stops after two stocks, shows the cause and resumes after recovery", async ({ page }) => {
+  const { errors, services, requests } = await setup(page, "finance-failure");
+  const ratio = services.kisFinancialRatio;
+  services.kisFinancialRatio = async () => { throw Object.assign(new Error("provider secret must not be shown"), { providerCode: "EGW00133" }); };
+  await page.locator("#screenRun").click();
+  await expect(page.locator("#screenProgressText")).toContainText("연결 오류로 중단");
+  expect(requests.filter(url => url.endsWith("/batch"))).toHaveLength(1);
+  await expect(page.locator("#screenProgressText")).toContainText("2/120");
+  await expect(page.locator("#screenMessage")).toContainText("60초");
+  await expect(page.locator("#screenOtherRows")).toContainText("EGW00133");
+  await expect(page.locator("#screenRows")).toContainText("조건을 판단할 수 없습니다");
+  await expect(page.locator("#screenStats .r-mini-card").filter({ hasText: "재무비율 확인" })).toContainText("0종목");
+  await expect(page.locator("#screenOtherRows")).not.toContainText("provider secret");
+  services.kisFinancialRatio = ratio;
+  await page.reload(); await page.locator("#radarOpenScreener").click();
+  await expect(page.locator("#screenRun")).toBeEnabled();
+  await page.locator("#screenRun").click();
+  await expect(page.locator("#screenProgressText")).toContainText("조회 종료", { timeout: 30000 });
+  await expect(page.locator("#screenPageInfo")).toContainText("120종목");
+  expect(errors).toEqual([]);
+});
+
+test("a failed HTTP batch remains unqueried and cannot become a completed full-market scan", async ({ page }) => {
+  await setup(page, "batch-failure"); let batches = 0;
+  await page.route("**/api/screener/batch", async route => { batches++; await route.fulfill({ status: 502, json: { ok: false, error: "KIS upstream unavailable" } }); });
+  await page.locator("#screenRun").click();
+  await expect(page.locator("#screenProgressText")).toContainText("연결 오류로 중단");
+  expect(batches).toBe(1);
+  await expect(page.locator("#screenOtherSummary")).toContainText("미조회 120종목");
+  await expect(page.locator("#screenMessage")).toContainText("KIS upstream unavailable");
+});
+
 test("whole market has no 25-stock cap, filters, ranks, paginates and exports all matching companies", async ({ page }) => {
   const { errors, requests } = await setup(page, "complete");
   await page.locator("#screenUniverse").click(); await expect(page.locator("#screenCoverage")).toContainText("전체 목록 120종목");
