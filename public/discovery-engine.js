@@ -1,4 +1,4 @@
-import { growthCheck, financialGate, DEFAULT_SCREEN, shiftPeriod, profitEvidence, priceEvidence, valuationEvidence } from "./screener-engine.js";
+import { growthCheck, annualGrowthCheck, financialGate, DEFAULT_SCREEN, shiftPeriod, profitEvidence, priceEvidence, valuationEvidence } from "./screener-engine.js";
 
 const finite = Number.isFinite;
 const clamp = (value, low = 0, high = 1) => Math.min(high, Math.max(low, value));
@@ -18,9 +18,10 @@ export function discoveryRecord(stock, saved = {}, now = Date.now()) {
   if (publicQuarters && (now - Date.parse(result.quartersAt || result.financialAt) >= 7 * 86400000 || !(result.quarters?.at(-1)?.period >= oldestPeriod))) { result.quarters = []; result.quartersLoaded = false; }
   if (base.annual && (!saved.annual || base.annual.period > saved.annual.period || (base.annual.period === saved.annual.period && Date.parse(base.annualAt) >= Date.parse(saved.annualAt || 0)))) {
     result.annual = base.annual; result.annualAt = base.annualAt; result.annualSource = "NAVER";
+    result.annualHistory = base.annualHistory || [];
   }
   if (base.valuation && (!saved.valuation || base.valuation.period > saved.valuation.period || (base.valuation.period === saved.valuation.period && Date.parse(base.financialAt) >= Date.parse(saved.financialAt || 0)))) result.valuation = base.valuation;
-  if (result.annualSource === "NAVER" && now - Date.parse(result.annualAt || result.financialAt) >= 7 * 86400000) result.annual = null;
+  if (result.annualSource === "NAVER" && now - Date.parse(result.annualAt || result.financialAt) >= 7 * 86400000) { result.annual = null; result.annualHistory = []; }
   return result;
 }
 
@@ -70,6 +71,7 @@ export function discoveryRank(stock, record = {}) {
     candidate: !excluded && op > 0,
     label: excluded ? "제외 사유" : profit.pass === false ? "적자 이력 · 전환 확인" : verified ? "핵심 조건 확인" : financialQualified ? "재무 조건 확인 · 시세 대기" : coverage >= 60 ? "추가 검토" : "기초 후보 · 정밀 미확인", growth: q3.pass ? 3 : q2.pass ? 2 : 0, roe,
     profit, price, valuation,
+    annualGrowth: Object.fromEntries(["revenue", "operatingIncome"].map(field => [field, [1, 2].map(n => annualGrowthCheck(profit.annual ? (record.annualHistory || []).filter(r => r.period <= profit.annual.period) : [], field, n))])),
     financialQualified, operatingIncome: op, netIncome: latest ? latest.netIncome : base.netIncome,
     operatingMargin: op !== null && finite(op) && (latest ? latest.revenue : base.revenue) > 0 ? op / (latest ? latest.revenue : base.revenue) * 100 : null,
   };
@@ -79,15 +81,22 @@ export function rankedDiscovery(stocks, records = new Map(), search = "", filter
   const term = search.trim().toLowerCase();
   const rows = stocks.map(stock => { const record = discoveryRecord(stock, records.get(stock.code)); return { ...stock, ...record, discovery: discoveryRank(stock, record) }; })
     .filter(row => row.discovery.candidate && (!term || `${row.name} ${row.code}`.toLowerCase().includes(term)) && matchesDiscovery(row, filters));
-  const metric = row => filters.sort === "low" ? (finite(row.discovery.price.distanceLow) ? -row.discovery.price.distanceLow : null) : filters.sort === "foreign" ? row.foreign5 : filters.sort === "roe" ? row.discovery.roe
-    : filters.sort === "per" ? (finite(row.discovery.valuation.per) ? -row.discovery.valuation.per : null) : filters.sort === "pbr" ? (finite(row.discovery.valuation.pbr) ? -row.discovery.valuation.pbr : null)
-    : filters.sort === "reserve" ? row.ratio?.reserveRatio : filters.sort === "debt" ? (finite(row.ratio?.debtRatio) ? -row.ratio.debtRatio : null) : filters.sort === "margin" ? row.discovery.operatingMargin : row.discovery.score;
-  return rows.sort((a, b) => (finite(metric(b)) ? metric(b) : -Infinity) - (finite(metric(a)) ? metric(a) : -Infinity) || b.discovery.score - a.discovery.score || b.discovery.coverage - a.discovery.coverage || Math.min(b.discovery.roe || 0, 25) - Math.min(a.discovery.roe || 0, 25) || (b.marketCap || 0) - (a.marketCap || 0) || a.code.localeCompare(b.code));
+  const metric = row => filters.sort === "low" ? row.discovery.price.distanceLow : filters.sort === "foreign" ? row.foreign5 : filters.sort === "roe" ? row.discovery.roe
+    : filters.sort === "per" ? row.discovery.valuation.per : filters.sort === "pbr" ? row.discovery.valuation.pbr
+    : filters.sort === "reserve" ? row.ratio?.reserveRatio : filters.sort === "debt" ? row.ratio?.debtRatio : filters.sort === "margin" ? row.discovery.operatingMargin : row.discovery.score;
+  const direction = filters.sortDirection || defaultDiscoveryDirection(filters.sort);
+  return rows.sort((a, b) => {
+    const av = metric(a), bv = metric(b);
+    const order = finite(av) && finite(bv) ? (av - bv) * (direction === "asc" ? 1 : -1) : finite(av) ? -1 : finite(bv) ? 1 : 0;
+    return order || b.discovery.score - a.discovery.score || b.discovery.coverage - a.discovery.coverage || Math.min(b.discovery.roe || 0, 25) - Math.min(a.discovery.roe || 0, 25) || (b.marketCap || 0) - (a.marketCap || 0) || a.code.localeCompare(b.code);
+  });
 }
+
+export const defaultDiscoveryDirection = sort => ["low", "debt", "per", "pbr"].includes(sort) ? "asc" : "desc";
 
 export const DISCOVERY_PRESETS = {
   all: { profitability: "sound" }, quality: { profitability: "sound", growth: "2", reserve: "1000", debt: "150" }, stable: { profitability: "sound", reserve: "1000", debt: "100", roe: "8" },
-  growth: { profitability: "sound", growth: "3" }, low: { profitability: "sound", lowRise: "30", foreign: "foreign5" },
+  growth: { profitability: "sound", growth: "3" }, annual: { profitability: "sound", annualRevenue: "2", annualOperating: "2" }, low: { profitability: "sound", lowRise: "30", foreign: "foreign5" },
 };
 
 export function matchesDiscovery(row, f = {}) {
@@ -98,6 +107,8 @@ export function matchesDiscovery(row, f = {}) {
     && minimum(f.cap, finite(row.marketCap) ? row.marketCap / 1e8 : null) && minimum(f.coverage, row.discovery.coverage)
     && (!f.growth || row.discovery.growth >= Number(f.growth)) && (!f.foreign || (finite(row[f.foreign]) && row[f.foreign] > 0))
     && (f.profitability !== "sound" || row.discovery.profit.pass === true)
+    && (!f.annualRevenue || row.discovery.annualGrowth.revenue[Number(f.annualRevenue) - 1]?.pass === true)
+    && (!f.annualOperating || row.discovery.annualGrowth.operatingIncome[Number(f.annualOperating) - 1]?.pass === true)
     && maximum(f.per, row.discovery.valuation.per) && maximum(f.pbr, row.discovery.valuation.pbr)
     && (!f.netProfit || (finite(row.discovery.netIncome) && row.discovery.netIncome > 0));
 }

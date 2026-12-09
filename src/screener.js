@@ -101,7 +101,7 @@ async function scanStock(env, code, filters, services, refreshPrice, options = {
   const record = { code, ratio: null, quarters: [], quartersLoaded: false, quoteLoaded: false, foreignLoaded: false, errors: [], errorDetails: [], cacheHits: 0, providerReads: 0 };
   const read = async (name, seconds, fn, refresh = false) => {
     try {
-      const result = await cache(env, `${name === "financials" ? "financials-v2" : name}:${code}`, seconds, () => { record.providerReads++; return fn(); }, refresh);
+      const result = await cache(env, `${name === "financials" ? "financials-v3" : name}:${code}`, seconds, () => { record.providerReads++; return fn(); }, refresh);
       if (result.cached) record.cacheHits++;
       return result;
     } catch (error) {
@@ -121,7 +121,7 @@ async function scanStock(env, code, filters, services, refreshPrice, options = {
   if (financial) {
     record.financialSource = financial.financialSource; record.financialUrl = financial.financialUrl; record.financialUnit = financial.financialUnit;
     record.financialAt = financial.financialAt;
-    record.annual = financial.annual || null; record.annualAt = financial.annualAt; record.annualSource = "NAVER";
+    record.annual = financial.annual || null; record.annualHistory = financial.annualHistory || []; record.annualAt = financial.annualAt; record.annualSource = "NAVER";
     record.valuation = financial.valuation;
     record.ratioSource = "NAVER"; record.quartersSource = "NAVER";
     record.quarters = financial.quarters || []; record.quartersLoaded = record.quarters.length > 0; record.quartersAt = financial.financialAt;

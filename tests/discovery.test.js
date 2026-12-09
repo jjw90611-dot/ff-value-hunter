@@ -49,6 +49,22 @@ test("soft ranking retains useful companies with one unmet preference and exclud
   assert.equal(discoveryRank({ ...stock, risk: { managed: true } }).candidate, false);
   assert.equal(discoveryRank({ ...stock, risk: { preferred: true } }).candidate, false);
 });
+
+test("PER PBR ROE and operating margin sort in both directions with invalid or missing figures always last", () => {
+  const stocks = [1, 2, 3, 4].map(i => ({ ...stock, code: String(i).padStart(6, "0"), fundamentals: {} }));
+  const records = new Map(stocks.map((s, i) => [s.code, { quarters: [{ period: "202609", revenue: i < 2 ? 100 : null, operatingIncome: i === 0 ? 30 : 10 }],
+    ratio: { roe: i < 2 ? i === 0 ? 20 : 5 : null },
+    quoteValuation: i < 2 ? { per: i === 0 ? 12 : 5, pbr: i === 0 ? 2 : .5 } : i === 2 ? { per: -10, pbr: 0, eps: -1 } : {} }]));
+  for (const sort of ["per", "pbr", "roe", "margin"]) {
+    for (const sortDirection of ["asc", "desc"]) {
+      const rows = rankedDiscovery(stocks, records, "", { sort, sortDirection });
+      assert.deepEqual(rows.slice(0, 2).map(r => r.code), sortDirection === "asc" ? ["000002", "000001"] : ["000001", "000002"], `${sort} ${sortDirection}`);
+      assert.ok(rows.slice(2).every(r => ["000003", "000004"].includes(r.code)));
+    }
+  }
+  assert.equal(rankedDiscovery(stocks, records, "", { sort: "per" })[0].code, "000002");
+  assert.equal(rankedDiscovery(stocks, records, "", { sort: "roe" })[0].code, "000001");
+});
 test("quarterly ratio failure falls back to annual data and retains the actual annual period", async () => {
   const services = screenerServices(), attempted = [];
   services.kisFinancialRatio = async (_env, _code, period) => {

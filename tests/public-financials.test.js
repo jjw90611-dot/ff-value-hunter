@@ -1,16 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { parsePublicFinancials, parsePublicAnnuals, usableFinancials } from "../src/public-financials.js";
+import { parsePublicFinancials, parsePublicAnnuals, parsePublicAnnualHistory, fetchPublicFinancials, usableFinancials } from "../src/public-financials.js";
 import { discoveryRecord, discoveryRank, rankedDiscovery, needsDiscoveryFetch, DISCOVERY_PRESETS } from "../public/discovery-engine.js";
-import { growthCheck } from "../public/screener-engine.js";
+import { growthCheck, annualGrowthCheck } from "../public/screener-engine.js";
 import { handleScreener } from "../src/screener.js";
 import { screenerServices } from "./screener-fixtures.js";
 
 const raw = JSON.parse(await readFile(new URL("./data/naver-quarter-005930-20261209.json", import.meta.url), "utf8"));
 const captured = new Date("2026-12-09T11:00:00Z");
 const annualRaw = JSON.parse(await readFile(new URL("./data/naver-annual-005930-20261209.json", import.meta.url), "utf8"));
-const financial = () => ({ ...parsePublicFinancials(raw, "005930", captured), annual: parsePublicAnnuals(annualRaw, "005930", captured), annualAt: captured.toISOString(), annualSource: "NAVER" });
+const financial = () => ({ ...parsePublicFinancials(raw, "005930", captured), annual: parsePublicAnnuals(annualRaw, "005930", captured), annualHistory: parsePublicAnnualHistory(annualRaw, "005930", captured), annualAt: captured.toISOString(), annualSource: "NAVER" });
 const stock = (finance = financial()) => ({ code: "005930", name: "삼성전자", market: "KOSPI", marketCap: 10000e8, fundamentals: { operatingIncome: 1 }, financials: finance });
 
 test("captured public financial table excludes forecasts and preserves standalone quarters and dated ratios", () => {
@@ -31,6 +31,44 @@ test("missing financial values never become zero; unknown estimates and differen
   const result = parsePublicFinancials(data, "005930", captured);
   assert.equal(result.ratio.debtRatio, null); assert.equal(result.quarters.length, 5);
   assert.throws(() => parsePublicFinancials(data, "000660", captured), /불일치/);
+});
+
+test("annual history preserves actual years only, reaches discovery and enrichment, and needs no extra requests to filter", async t => {
+  t.mock.method(Date, "now", () => +captured);
+  const history = parsePublicAnnualHistory(annualRaw, "005930", captured);
+  assert.deepEqual(history.map(r => r.period), ["202312", "202412", "202512"]);
+  assert.equal(annualGrowthCheck(history, "revenue", 2).pass, true);
+  assert.equal(annualGrowthCheck(history, "operatingIncome", 2).pass, true);
+  const urls = [];
+  const result = await fetchPublicFinancials("005930", async url => { urls.push(url); return Response.json(url.endsWith("annual") ? annualRaw : raw); });
+  assert.equal(result.schemaVersion, 3); assert.deepEqual(result.annualHistory, history); assert.equal(urls.length, 2);
+  const services = screenerServices(); services.financialSnapshot = { records: { "005930": financial() } };
+  const res = await handleScreener(new Request("https://test.invalid/api/screener/enrich", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ codes: ["005930"] }) }), { KIS_APP_KEY: "annual-history-snapshot", KIS_APP_SECRET: "fixture" }, services);
+  const enriched = (await res.json()).records[0]; assert.deepEqual(enriched.annualHistory, history);
+  assert.equal(rankedDiscovery([stock()], new Map([["005930", enriched]]), "", { annualRevenue: "2", annualOperating: "2" }).length, 1);
+  const expired = discoveryRecord(stock(), {}, +captured + 8 * 86400000); assert.deepEqual(expired.annualHistory, []);
+});
+
+test("annual growth compares consecutive full years independently and rejects gaps, missing figures, estimates, duplicates and loss reduction", () => {
+  const history = [
+    { period: "202303", revenue: 100, operatingIncome: 10 },
+    { period: "202403", revenue: 110, operatingIncome: 20 },
+    { period: "202503", revenue: 120, operatingIncome: 15 },
+  ];
+  assert.equal(annualGrowthCheck(history, "revenue", 2).pass, true);
+  assert.equal(annualGrowthCheck(history, "operatingIncome", 2).pass, false);
+  assert.equal(annualGrowthCheck(history.slice(1), "revenue", 1).pass, true);
+  assert.equal(annualGrowthCheck(history.slice(1), "revenue", 2).pass, null);
+  assert.equal(annualGrowthCheck([history[0], history[2]], "revenue", 1).pass, null);
+  assert.equal(annualGrowthCheck([...history, history[2]], "revenue", 1).pass, null);
+  assert.equal(annualGrowthCheck(history.map(row => ({ ...row, revenue: null })), "revenue", 1).pass, null);
+  assert.equal(annualGrowthCheck(history.map((row, i) => ({ ...row, operatingIncome: -30 + i * 10 })), "operatingIncome", 2).pass, false);
+  assert.equal(annualGrowthCheck(history.map(row => ({ ...row, revenue: 100 })), "revenue", 2).pass, false);
+  const finance = financial(); finance.annualHistory = history.map(row => ({ ...row, period: `${row.period.slice(0, 4)}12` }));
+  const s = stock(finance);
+  assert.equal(rankedDiscovery([s], new Map(), "", { annualRevenue: "2" }).length, 1);
+  assert.equal(rankedDiscovery([s], new Map(), "", { annualOperating: "2" }).length, 0);
+  assert.equal(rankedDiscovery([s], new Map(), "", { annualRevenue: "2", annualOperating: "2" }).length, 0);
 });
 
 test("all financial filters operate on the precomputed table without live records and exclude unknowns", t => {

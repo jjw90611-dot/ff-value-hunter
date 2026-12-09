@@ -161,6 +161,108 @@ test("loss-making Zaram stays out of default results; explicit turnaround view s
   expect(context.errors).toEqual([]);
 });
 
+test("metric headings toggle both sort directions, keep unknowns last, and stay synchronized with the sort controls", async ({ page }) => {
+  const { discoveryIndex, requests, errors } = await setup(page, "column-sorting", 0, false, true, true);
+  discoveryIndex.stocks = discoveryIndex.stocks.slice(0, 3); discoveryIndex.total = 3;
+  for (const [i, s] of discoveryIndex.stocks.entries()) {
+    const f = s.financials; f.financialAt = new Date(Date.now() + 1000).toISOString();
+    f.ratio.roe = i === 0 ? 20 : i === 1 ? 5 : null;
+    f.quarters.at(-1).revenue = i < 2 ? f.quarters.at(-1).operatingIncome / (i === 0 ? .3 : .1) : null;
+    f.valuation = { period: "202606", source: "NAVER", per: [12, 5, -10][i], pbr: [2, .5, 0][i] };
+    if (i === 2) s.fundamentals.roe = null;
+  }
+  await page.reload(); await page.locator("#radarOpenScreener").click();
+  await expect(page.locator("#discoverPages")).toContainText("3기업");
+  const names = () => page.locator("#discoverRows > tr > td:first-child > b").allTextContents();
+  for (const metric of ["per", "pbr", "roe", "margin"]) {
+    const button = page.locator(`[data-discover-sort="${metric}"]`);
+    const ascFirst = ["per", "pbr"].includes(metric);
+    await button.click();
+    await expect(button.locator("..")).toHaveAttribute("aria-sort", ascFirst ? "ascending" : "descending");
+    expect(await names()).toEqual(ascFirst ? ["옥석 테스트1", "옥석 테스트0", "옥석 테스트2"] : ["옥석 테스트0", "옥석 테스트1", "옥석 테스트2"]);
+    await button.click();
+    await expect(button.locator("..")).toHaveAttribute("aria-sort", ascFirst ? "descending" : "ascending");
+    expect(await names()).toEqual(ascFirst ? ["옥석 테스트0", "옥석 테스트1", "옥석 테스트2"] : ["옥석 테스트1", "옥석 테스트0", "옥석 테스트2"]);
+    await expect(page.locator("#discoverSort")).toHaveValue(metric);
+  }
+  await page.locator("#discoverSort").selectOption("per"); await page.locator("#discoverDirection").selectOption("desc");
+  await expect(page.locator('[data-discover-sort="per"]').locator("..")).toHaveAttribute("aria-sort", "descending");
+  await page.locator('[data-discover-sort="per"]').focus(); await page.keyboard.press("Enter");
+  await expect(page.locator("#discoverDirection")).toHaveValue("asc");
+  expect(requests.filter(r => r.endsWith("/enrich"))).toHaveLength(0); expect(errors).toEqual([]);
+});
+
+test("annual revenue and profitable operating growth can be filtered separately or together without provider calls", async ({ page }) => {
+  const { discoveryIndex, requests, errors } = await setup(page, "annual-filters", 0, false, true, true);
+  discoveryIndex.stocks = discoveryIndex.stocks.slice(0, 4); discoveryIndex.total = 4;
+  for (const [i, s] of discoveryIndex.stocks.entries()) {
+    const f = s.financials; f.financialAt = f.annualAt = new Date(Date.now() + 1000).toISOString();
+    f.annualHistory = ["202312", "202412", "202512"].map((period, j) => ({ period,
+      revenue: (i === 1 ? [100, 120, 110] : [100, 110, 120])[j],
+      operatingIncome: (i === 2 ? [10, 12, 11] : [10, 11, 12])[j], netIncome: 8 }));
+    if (i === 3) f.annualHistory.splice(1, 1);
+    f.annual = f.annualHistory.at(-1);
+  }
+  await page.reload(); await page.locator("#radarOpenScreener").click();
+  await expect(page.locator("#discoverPages")).toContainText("4기업");
+  await page.locator("#discover-annualRevenue").selectOption("2");
+  await expect(page.locator("#discoverPages")).toContainText("2기업");
+  await expect(page.locator("#discoverRows")).toContainText("옥석 테스트2");
+  await page.locator("#discover-annualOperating").selectOption("2");
+  await expect(page.locator("#discoverPages")).toContainText("1기업");
+  await expect(page.locator(".r-annual-growth")).toContainText("100 → 110 → 120");
+  await expect(page.locator(".r-annual-growth")).toContainText("2023.12 → 2024.12 → 2025.12");
+  await page.locator("#discover-annualRevenue").selectOption("");
+  await expect(page.locator("#discoverPages")).toContainText("2기업");
+  await expect(page.locator("#discoverRows")).toContainText("옥석 테스트1");
+  await page.locator('[data-discover-preset="annual"]').click();
+  await expect(page.locator("#discoverPages")).toContainText("1기업");
+  const download = page.waitForEvent("download"); await page.locator("#discoverExport").click();
+  const csv = await (await import("node:fs/promises")).readFile(await (await download).path(), "utf8");
+  expect(csv).toContain("매출_3개년연속증가"); expect(csv).toContain("100 → 110 → 120");
+  await page.locator("#discover-annualRevenue").selectOption("1"); await page.locator("#discover-annualOperating").selectOption("");
+  await expect(page.locator("#discoverPages")).toContainText("2기업");
+  expect(requests.filter(r => r.endsWith("/enrich"))).toHaveLength(0); expect(errors).toEqual([]);
+});
+
+test("the top scrollbar and mouse drag scroll together while headers links and watch buttons remain usable", async ({ page }) => {
+  const { errors } = await setup(page, "table-drag", 0, false, true, true);
+  await expect(page.locator("#discoverRows > tr")).toHaveCount(40);
+  const viewport = page.locator(".r-discovery-table"), bar = page.locator("#screenDiscovery .r-table-top-scroll");
+  await expect(bar).toBeVisible();
+  await bar.evaluate(e => e.scrollIntoView({ block: "start" }));
+  const box = await viewport.boundingBox(), row = await page.locator("#discoverRows > tr").first().boundingBox();
+  await page.mouse.move(box.x + 420, row.y + 65); await page.mouse.down();
+  await page.mouse.move(box.x + 60, row.y + 65, { steps: 10 }); await page.mouse.up();
+  await expect.poll(() => viewport.evaluate(e => e.scrollLeft)).toBeGreaterThan(100);
+  await expect.poll(async () => Math.abs(await viewport.evaluate(e => e.scrollLeft) - await bar.evaluate(e => e.scrollLeft))).toBeLessThanOrEqual(1);
+  await expect(viewport).not.toHaveClass(/r-table-dragging/);
+  await bar.evaluate(e => { e.scrollLeft = 0; });
+  await expect.poll(() => viewport.evaluate(e => e.scrollLeft)).toBe(0);
+  await bar.focus(); await page.keyboard.press("ArrowRight");
+  await expect.poll(() => viewport.evaluate(e => e.scrollLeft)).toBeGreaterThan(0);
+  await page.locator('[data-discover-sort="per"]').click();
+  await expect(page.locator("#discoverSort")).toHaveValue("per");
+  const watch = page.locator("[data-discover-watch]").first(); await watch.click(); await expect(watch).toHaveClass(/active/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await expect(bar).toBeVisible();
+  await page.screenshot({ path: "test-results/discovery-sort-scroll-mobile.png", fullPage: false });
+  expect(errors).toEqual([]);
+});
+
+test("access failures preserve saved financial filtering and identify that refresh needs a valid key", async ({ page }) => {
+  const { errors } = await setup(page, "cached-access-error", 0, false, true, true);
+  await expect(page.locator("#discoverStage")).toContainText("준비 완료");
+  await page.route("**/api/screener/discovery", route => route.fulfill({ status: 401, json: { ok: false, error: "개인 접속키가 없거나 올바르지 않습니다." } }));
+  await page.reload(); await page.locator("#radarOpenScreener").click();
+  await expect(page.locator("#discoverMessage")).toContainText("저장된 자료로 필터·정렬");
+  await expect(page.locator("#discoverMessage")).toContainText("개인 접속키");
+  await page.locator("#discover-roe").selectOption("8");
+  await expect(page.locator("#discoverPages")).toContainText("40기업");
+  expect(errors).toEqual([]);
+});
+
 test("blocked market sources still show the official directory with a visible snapshot date", async ({ page }) => {
   const { errors, services } = await setup(page, "blocked-list");
   services.loadStockUniverse = async () => { throw new Error("HTTP 403"); };

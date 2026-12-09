@@ -14,7 +14,11 @@ function financialTable(data, code, type, now) {
 }
 
 export function parsePublicAnnuals(data, code, now = new Date()) {
-  return financialTable(data, code, "annual", now)?.rows.at(-1) || null;
+  return parsePublicAnnualHistory(data, code, now).at(-1) || null;
+}
+
+export function parsePublicAnnualHistory(data, code, now = new Date()) {
+  return financialTable(data, code, "annual", now)?.rows || [];
 }
 
 // Naver's quarter table already contains standalone quarters, not cumulative KIS income.
@@ -41,9 +45,9 @@ export async function fetchPublicFinancials(code, fetcher = fetch) {
   if (quarter.status !== "fulfilled") throw quarter.reason;
   const now = new Date(), result = parsePublicFinancials(quarter.value, code, now);
   if (!result) return null;
-  let latestAnnual = null;
-  if (annual.status === "fulfilled") latestAnnual = parsePublicAnnuals(annual.value, code, now);
-  return { ...result, schemaVersion: 2, annual: latestAnnual, annualAt: now.toISOString(), annualStatus: annual.status === "fulfilled" ? latestAnnual ? "available" : "missing" : "unavailable", annualUrl: `https://m.stock.naver.com/domestic/stock/${code}/finance/annual` };
+  const annualHistory = annual.status === "fulfilled" ? parsePublicAnnualHistory(annual.value, code, now) : [];
+  const latestAnnual = annualHistory.at(-1) || null;
+  return { ...result, schemaVersion: 3, annual: latestAnnual, annualHistory, annualAt: now.toISOString(), annualStatus: annual.status === "fulfilled" ? latestAnnual ? "available" : "missing" : "unavailable", annualUrl: `https://m.stock.naver.com/domestic/stock/${code}/finance/annual` };
 }
 
 export function usableFinancials(record, now = Date.now()) {

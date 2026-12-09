@@ -2,6 +2,7 @@ import { DEFAULT_SCREEN, validateScreen, evaluateScreen, needsScreenFetch, sortS
 import { csvText } from "./radar-engine.js";
 import { initDiscovery } from "./discovery.js";
 import { priceCell, valuationCell } from "./stock-presentation.js";
+import { initTableNavigation } from "./table-navigation.js";
 
 export function initScreener({ root, api, onCompany, onWatch, isWatched, canStart }) {
   const $ = id => root.querySelector(`#${id}`);
@@ -54,6 +55,7 @@ export function initScreener({ root, api, onCompany, onWatch, isWatched, canStar
     <details class="r-errors"><summary id="screenOtherSummary">미충족·자료 부족·오류</summary><p class="r-footnote">아래 상세는 최대 200행을 표시합니다. 조건 충족 결과는 위 표에서 모든 페이지를 조회·다운로드할 수 있습니다.</p><div class="r-table-wrap"><table class="r-table"><thead><tr><th>종목</th><th>조회 결과</th><th>추가 확인</th></tr></thead><tbody id="screenOtherRows"></tbody></table></div></details>
     <p class="r-footnote">상세 검색은 위에서 지정한 조건을 적용합니다. 연간·최근 4분기 손익까지 확인하려면 상단 기본 옥석 가리기를 사용하세요. 가격은 52주 최저·현재가·최고 순서이며 최저가 대비 상승률=(현재가÷52주 최저가−1)×100입니다. 최저·최고가의 10% 이내는 굵게 표시합니다. PER·PBR은 KIS 조회 지표이며 적자 PER을 저평가 근거로 사용하지 않습니다. 52주 값이 없으면 250거래일·연중 값으로 대체하지 않습니다. 외국인 수급은 당일을 제외한 잠정 수량이며 기업별 기준일을 확인하세요.</p></details>`;
 
+  const tableNavigation = initTableNavigation(root.querySelector(".r-screen-table"));
   let discoveryUnsaved = 0;
   const discovery = initDiscovery({ root: $("screenDiscovery"), api, getRecords: () => state.records,
     canStart: () => !state.running && canStart(), onCompany, onWatch, isWatched,
@@ -100,6 +102,7 @@ export function initScreener({ root, api, onCompany, onWatch, isWatched, canStar
     const others = scanned.filter(r => r.evaluation.pass !== true);
     $("screenOtherSummary").textContent = `미충족 ${scanned.filter(r => r.evaluation.pass === false).length} · 자료 부족 ${incomplete} · 미조회 ${members().length - scanned.length}종목`;
     $("screenOtherRows").innerHTML = others.slice(0, 200).map(row => `<tr><td>${escape(row.name)} ${row.code}</td><td>${escape(row.evaluation.reason)}</td><td>${escape((row.errors || []).join(" · "))}</td></tr>`).join("") || '<tr><td colspan="3">조회 후 표시합니다.</td></tr>';
+    tableNavigation.refresh();
   }
   async function fetchUniverse() {
     $("screenUniverse").disabled = true;

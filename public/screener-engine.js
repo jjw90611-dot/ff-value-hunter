@@ -66,6 +66,20 @@ export function latestFinancialRatio(raw) {
     .filter(row => shiftPeriod(row.period, 0)).sort((a, b) => b.period.localeCompare(a.period))[0] || null;
 }
 
+// Compare actual full years with the same fiscal month. A gap is never a growth year.
+export function annualGrowthCheck(history, field, required = 2) {
+  if (!["revenue", "operatingIncome"].includes(field) || ![1, 2].includes(required)) throw new Error("연간 성장 비교 조건을 확인하세요.");
+  const entries = (history || []).filter(row => shiftPeriod(row.period, 0));
+  const byPeriod = new Map(entries.map(row => [row.period, row]));
+  const latest = [...byPeriod.keys()].sort().at(-1);
+  const periods = latest ? Array.from({ length: required + 1 }, (_, i) => shiftPeriod(latest, -12 * (required - i))) : [];
+  const rows = periods.map(p => byPeriod.get(p));
+  const complete = rows.length === required + 1 && rows.every(row => Number.isFinite(row?.[field]) && entries.filter(r => r.period === row.period).length === 1);
+  // Loss reduction is not annual profit growth for this profitable-company screen.
+  const pass = complete ? rows.every(row => row[field] > 0) && rows.slice(1).every((row, i) => row[field] > rows[i][field]) : null;
+  return { pass, complete, periods, rows, latestPeriod: latest || null };
+}
+
 export function financialGate(ratio, filters) {
   if (!ratio || !Number.isFinite(ratio.reserveRatio) || !Number.isFinite(ratio.debtRatio)) return null;
   return ratio.debtRatio >= 0 && ratio.debtRatio <= filters.maxDebt && ratio.reserveRatio >= filters.minReserve;

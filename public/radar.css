@@ -288,3 +288,16 @@
 .r-price-near,.r-value-low { font-weight:850; color:var(--r-accent); }
 .r-valuation { min-width:130px; font-variant-numeric:tabular-nums; }
 .r-profit-loss { color:var(--r-red); font-weight:750; }
+.r-valuation.r-valuation-single { min-width:100px; }
+.r-table-top-scroll { overflow-x:auto; overflow-y:hidden; height:18px; margin:8px 0; border-radius:6px; background:var(--r-panel-alt); scrollbar-color:var(--r-accent) var(--r-panel-alt); }
+.r-table-top-scroll > div { height:1px; }
+.r-table-top-scroll:focus-visible,.r-table-navigate:focus-visible { outline:2px solid var(--r-accent); outline-offset:3px; }
+.r-table-navigate { cursor:grab; }
+.r-table-dragging,.r-table-dragging * { cursor:grabbing !important; user-select:none !important; }
+.radar-app .r-column-sort { display:inline-flex; align-items:center; gap:8px; padding:3px 0; border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
+.r-column-sort span { opacity:.7; font-size:.9em; }
+.radar-app th:is([aria-sort="ascending"],[aria-sort="descending"]) { color:var(--r-accent); }
+.r-column-sort:hover,.r-column-sort:focus-visible { color:var(--r-accent); }
+.r-annual-growth b { display:block; margin-top:6px; }
+.r-annual-growth b:first-child { margin-top:0; }
+.r-discovery-table td:nth-child(6) > b,.r-discovery-table td:nth-child(6) > a { display:block; }
