@@ -1,0 +1,105 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { parsePublicFinancials, usableFinancials } from "../src/public-financials.js";
+import { discoveryRecord, discoveryRank, rankedDiscovery, needsDiscoveryFetch, DISCOVERY_PRESETS } from "../public/discovery-engine.js";
+import { growthCheck } from "../public/screener-engine.js";
+import { handleScreener } from "../src/screener.js";
+import { screenerServices } from "./screener-fixtures.js";
+
+const raw = JSON.parse(await readFile(new URL("./data/naver-quarter-005930-20261209.json", import.meta.url), "utf8"));
+const captured = new Date("2026-12-09T11:00:00Z");
+const financial = () => parsePublicFinancials(raw, "005930", captured);
+const stock = (finance = financial()) => ({ code: "005930", name: "삼성전자", market: "KOSPI", marketCap: 10000e8, fundamentals: { operatingIncome: 1 }, financials: finance });
+
+test("captured public financial table excludes forecasts and preserves standalone quarters and dated ratios", () => {
+  const result = financial();
+  assert.deepEqual(result.quarters.map(q => q.period), ["202509", "202512", "202603", "202606", "202609"]);
+  assert.equal(result.quarters.at(-1).operatingIncome, 1074405);
+  assert.equal(result.quarters.at(-1).revenue, 1952532);
+  assert.equal(result.ratio.reserveRatio, 65323.5); assert.equal(result.ratio.debtRatio, 28.94);
+  assert.equal(growthCheck(result.quarters, "qoq", 3).pass, true);
+  assert.equal(usableFinancials(result, +captured), true);
+  assert.equal(usableFinancials(result, +captured + 8 * 86400000), false);
+});
+
+test("missing financial values never become zero; unknown estimates and different stocks are rejected", () => {
+  const data = structuredClone(raw);
+  data.financeInfo.rowList.find(r => r.title === "부채비율").columns["202609"].value = "-";
+  data.financeInfo.trTitleList.find(p => p.key === "202612").isConsensus = undefined;
+  const result = parsePublicFinancials(data, "005930", captured);
+  assert.equal(result.ratio.debtRatio, null); assert.equal(result.quarters.length, 5);
+  assert.throws(() => parsePublicFinancials(data, "000660", captured), /불일치/);
+});
+
+test("all financial filters operate on the precomputed table without live records and exclude unknowns", t => {
+  t.mock.method(Date, "now", () => +captured);
+  const stocks = [stock(), { ...stock(), code: "000660", financials: { ...financial(), ratio: { ...financial().ratio, debtRatio: null } } }];
+  const rows = rankedDiscovery(stocks, new Map(), "", DISCOVERY_PRESETS.quality);
+  assert.equal(rows.length, 1); assert.equal(rows[0].code, "005930"); assert.equal(rows[0].discovery.financialQualified, true);
+  assert.equal(rows[0].discovery.verified, false);
+  assert.equal(rankedDiscovery(stocks, new Map(), "", { market: "KOSDAQ" }).length, 0);
+  assert.equal(rankedDiscovery(stocks, new Map(), "", { margin: "20", roe: "15", cap: "1000", netProfit: true }).length, 2);
+  assert.equal(rankedDiscovery(stocks, new Map(), "", { position: "30", foreign: "foreign5" }).length, 0);
+});
+
+test("failed old scans cannot hide precomputed financials or mark missing stages complete for six hours", t => {
+  t.mock.method(Date, "now", () => +captured);
+  const saved = { ratio: null, quarters: [], discoveryAt: captured.toISOString(), price: 11000, position52: 10, foreign5: 100, quoteAt: captured.toISOString(), foreignAt: captured.toISOString() };
+  assert.equal(needsDiscoveryFetch(saved, +captured), true);
+  const merged = discoveryRecord(stock(), saved);
+  assert.equal(merged.code, "005930"); assert.equal(merged.ratio.debtRatio, 28.94); assert.equal(merged.quarters.length, 5);
+  assert.equal(needsDiscoveryFetch(merged, +captured), false);
+  assert.equal(discoveryRank(stock(), merged).verified, true);
+  assert.equal(needsDiscoveryFetch(merged, +captured + 301000), true);
+});
+
+test("precomputed finance skips broken KIS finance endpoints and only requests price and flow", async () => {
+  const services = screenerServices(), now = new Date(), latest = now.toISOString().slice(0, 7).replace("-", "");
+  const data = financial(); data.financialAt = now.toISOString();
+  // Use an injected recent table so this regression remains independent of collection age.
+  data.quarters.at(-1).period = latest;
+  services.financialSnapshot = { records: { "005930": data } };
+  services.kisFinancialRatio = services.kisIncomeStatement = async () => { throw new Error("KIS finance must not be called"); };
+  const request = new Request("https://test.invalid/api/screener/enrich", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ codes: ["005930"] }) });
+  const result = await (await handleScreener(request, { KIS_APP_KEY: "snapshot-only-requests", KIS_APP_SECRET: "fixture" }, services)).json();
+  assert.equal(result.records[0].ratio.debtRatio, 28.94); assert.equal(result.records[0].price, 11000);
+  assert.equal(result.records[0].foreign5, 500); assert.equal(result.records[0].providerReads, 2);
+  assert.equal(result.records[0].errorDetails.length, 0);
+});
+
+test("old persisted public snapshots are excluded from new financial filters", t => {
+  t.mock.method(Date, "now", () => +captured + 8 * 86400000);
+  const stale = discoveryRecord(stock());
+  assert.equal(stale.ratio, null); assert.deepEqual(stale.quarters, []);
+});
+
+test("narrowing losses is not a profitable candidate and an actual new 52-week low remains in low-price filters", t => {
+  t.mock.method(Date, "now", () => +captured);
+  const loss = financial(); loss.quarters.forEach((q, i) => q.operatingIncome = -100 + i * 10);
+  assert.equal(discoveryRank(stock(loss), loss).candidate, false);
+  const records = new Map([["005930", { price: 9000, position52: -2, foreign5: 100 }]]);
+  assert.equal(rankedDiscovery([stock()], records, "", DISCOVERY_PRESETS.low).length, 1);
+  const missingProfit = financial(); missingProfit.quarters.at(-1).operatingIncome = null;
+  assert.equal(discoveryRank(stock(missingProfit), missingProfit).candidate, false);
+});
+
+test("an older public collection cannot overwrite a newer KIS reporting quarter or expire successful KIS data", () => {
+  const publicData = financial(), now = +captured + 8 * 86400000;
+  const saved = { financialSource: "KIS", ratioSource: "KIS", quartersSource: "KIS", financialAt: new Date(now).toISOString(), ratioAt: new Date(now).toISOString(), quartersAt: new Date(now).toISOString(),
+    ratio: { period: "202612", debtRatio: 40, reserveRatio: 2000 }, quarters: [{ period: "202612", revenue: 1000, operatingIncome: 100 }], quartersLoaded: true };
+  const result = discoveryRecord(stock(publicData), saved, now);
+  assert.equal(result.ratio.debtRatio, 40); assert.equal(result.quarters.at(-1).period, "202612");
+  assert.equal(result.financialSource, "KIS");
+});
+
+test("an optional public-provider outage falls back to working KIS without falsely stopping all scans", async () => {
+  const services = screenerServices();
+  services.publicFinancials = async () => { throw Object.assign(new Error("private raw body"), { httpStatus: 503 }); };
+  const request = new Request("https://test.invalid/api/screener/enrich", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ codes: ["005930"] }) });
+  const result = await (await handleScreener(request, { KIS_APP_KEY: "optional-public-outage", KIS_APP_SECRET: "fixture" }, services)).json();
+  assert.equal(result.halt, null); assert.equal(result.records[0].ratio.reserveRatio, 2000);
+  assert.equal(result.records[0].quartersLoaded, true); assert.equal(result.records[0].foreign5, 500);
+  assert.ok(result.records[0].errors[0].startsWith("공개 재무:"));
+  assert.ok(!JSON.stringify(result).includes("private raw body"));
+});

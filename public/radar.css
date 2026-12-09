@@ -273,3 +273,10 @@
 .radar-app .r-discovery-actions { display:flex; flex-wrap:wrap; gap:10px; margin:16px 0; }
 .radar-app .r-discovery-advanced { margin-top:32px; padding-top:20px; border-top:1px solid var(--r-line); }
 .radar-app .r-discovery-advanced > summary { cursor:pointer; font-weight:700; margin-bottom:20px; color:var(--r-muted); }
+.r-discovery-presets { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0; }
+.r-discovery-presets button[aria-pressed="true"] { border-color:var(--r-accent); background:rgba(101,224,189,.12); color:var(--r-accent); }
+.r-discovery-presets small { margin-left:6px; font-variant-numeric:tabular-nums; }
+.r-discovery-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:16px 0; }
+#discoverProgressBar { width:100%; }
+#discoverErrors { overflow-wrap:anywhere; }
+@media(max-width:600px) { .r-discovery-filters { grid-template-columns:repeat(2,minmax(0,1fr)); } .r-discovery-filters .r-field { min-width:0; } }

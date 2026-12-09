@@ -9,7 +9,7 @@ test("Cloudflare runtime keeps discovery usable with broken ratios and reuses de
   const calls = [];
   const mf = new Miniflare(convertV4MiniflareOptions({
     name: "stock-runtime-regression", modules: true, script: outputFiles[0].text, compatibilityDate: "2026-09-08", cf: false,
-    bindings: { KIS_APP_KEY: "runtime-regression-key", KIS_APP_SECRET: "runtime-regression-secret", APP_ACCESS_KEY: "runtime-regression-access" },
+    bindings: { KIS_APP_KEY: "runtime-regression-key", KIS_APP_SECRET: "runtime-regression-secret", APP_ACCESS_KEY: "runtime-regression-access", SCREENER_FINANCE_MODE: "live-kis" },
     outboundService: async request => {
       const url = new URL(request.url); calls.push(url.pathname);
       assert.equal(url.origin, "https://openapi.koreainvestment.com:9443");

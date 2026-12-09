@@ -1,0 +1,33 @@
+name: Refresh market financials
+on:
+  schedule:
+    - cron: '30 23 * * 0-4'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: refresh-market-data
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run universe:update
+      - run: npm run financials:update
+      - run: npm test
+      - name: Commit verified public data
+        shell: bash
+        run: |
+          git add src/data/stock-universe.json src/data/market-financials.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh official stock list and confirmed quarterly financials"
+          git push

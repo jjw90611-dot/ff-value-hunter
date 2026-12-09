@@ -45,7 +45,7 @@ function transport(t, { expire = false, alwaysExpire = false, tokenLimit = false
   });
   return calls;
 }
-const account = id => ({ KIS_APP_KEY: `transport-${id}`, KIS_APP_SECRET: `fixture-secret-${id}`, APP_ACCESS_KEY: "fixture-app-access" });
+const account = id => ({ KIS_APP_KEY: `transport-${id}`, KIS_APP_SECRET: `fixture-secret-${id}`, APP_ACCESS_KEY: "fixture-app-access", SCREENER_FINANCE_MODE: "live-kis" });
 async function batch(env, codes = ["005930", "000660"]) {
   const response = await worker.fetch(new Request("https://test.invalid/api/screener/batch", { method: "POST", headers: { "content-type": "application/json", "x-app-key": env.APP_ACCESS_KEY }, body: JSON.stringify({ codes, filters: DEFAULT_SCREEN }) }), env);
   assert.equal(response.status, 200);

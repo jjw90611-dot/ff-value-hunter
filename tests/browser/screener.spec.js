@@ -2,18 +2,29 @@ import { test, expect } from "@playwright/test";
 import { handleScreener } from "../../src/screener.js";
 import { screenerServices } from "../screener-fixtures.js";
 import bundledUniverse from "../../src/data/stock-universe.json" with { type: "json" };
+import { standaloneQuarters } from "../../public/screener-engine.js";
+import { cumulativeIncome } from "../screener-fixtures.js";
 
-async function setup(page, name, delay = 0, advanced = true) {
+async function setup(page, name, delay = 0, advanced = true, quick = false, precomputed = false) {
   const errors = [], requests = [], services = screenerServices();
   page.on("pageerror", e => errors.push(e.message));
   services.loadStockUniverse = async market => Array.from({ length: 60 }, (_, i) => ({ code: String((market === "K" ? 100000 : 200000) + i), name: `${market === "K" ? "코스피" : "코스닥"} 테스트${i}`, marketCap: 1000 - i, flags: {} }));
   services.kisCurrentPrice = async (_env, code) => ({ output: { stac_month: "12", stck_prpr: String(10000 + (+code % 60) * 100), w52_hgpr: "20000", w52_lwpr: "10000" } });
   services.kisInvestor = async (_env, code) => ({ output: Array.from({ length: 20 }, (_, i) => ({ stck_bsop_date: `202611${String(30 - i).padStart(2, "0")}`, frgn_ntby_qty: code })) });
   const env = { KIS_APP_KEY: `browser-screen-${name}`, KIS_APP_SECRET: "fixture-secret" };
+  const stocks = Array.from({ length: quick ? 80 : 120 }, (_, i) => ({ code: String((i < 60 || quick ? 100000 : 199940) + i), name: `옥석 테스트${i}`, market: i < 60 || quick ? "KOSPI" : "KOSDAQ", marketCap: (1000 - i) * 1e8, fundamentals: { period: "20260930", operatingIncome: 100, revenue: 1000, roe: 12 }, risk: {} }));
+  const discoveryIndex = { ok: true, stocks, total: stocks.length, counts: { KOSPI: quick ? 80 : 60, KOSDAQ: quick ? 0 : 60 }, sources: { KOSPI: { lastModified: "Mon, 07 Dec 2026 09:55:03 GMT" }, KOSDAQ: { lastModified: "Mon, 07 Dec 2026 09:55:03 GMT" } }, generatedAt: "2026-12-07T10:00:00Z" };
+  if (precomputed) {
+    for (const [i, stock] of stocks.entries()) stock.financials = { financialAt: new Date().toISOString(), financialSource: "NAVER", financialUrl: `https://m.stock.naver.com/domestic/stock/${stock.code}/finance/quarter`, financialUnit: "억원", ratio: { period: "202606", reserveRatio: 2000, debtRatio: i === 79 ? null : 100, roe: i % 2 ? 6 : 15 }, quarters: standaloneQuarters(cumulativeIncome(), 12).map(q => ({ ...q, netIncome: q.operatingIncome * .8 })) };
+    services.financialSnapshot = { records: Object.fromEntries(stocks.map(s => [s.code, s.financials])) };
+    discoveryIndex.financials = { generatedAt: new Date().toISOString(), available: stocks.length, source: "NAVER 확정 분기" };
+    services.kisFinancialRatio = services.kisIncomeStatement = async () => { throw new Error("Precomputed financials must prevent these requests"); };
+  }
   await page.route("**/api/radar/status", route => route.fulfill({ json: { ok: true, kis: true, ai: false, dart: false } }));
   await page.route("**/api/radar/market", route => route.fulfill({ json: { ok: true, markets: [], errors: [], fetchedAt: new Date().toISOString() } }));
   await page.route("**/api/screener/**", async route => {
     const r = route.request(); requests.push(r.url());
+    if (r.url().endsWith("/discovery")) { await route.fulfill({ json: discoveryIndex }); return; }
     if (delay && r.method() === "POST") await new Promise(resolve => setTimeout(resolve, delay));
     const response = await handleScreener(new Request(r.url(), { method: r.method(), headers: r.headers(), ...(r.postData() ? { body: r.postData() } : {}) }), env, services);
     await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
@@ -21,14 +32,11 @@ async function setup(page, name, delay = 0, advanced = true) {
   await page.goto("/#radar"); await page.locator("#radarOpenScreener").click();
   if (advanced) await page.locator("#screenAdvanced > summary").click();
   await expect(page.locator("#screenRun")).toBeEnabled();
-  return { errors, requests, services };
+  return { errors, requests, services, discoveryIndex };
 }
 
 async function quickSetup(page, name) {
-  const context = await setup(page, name, 0, false);
-  const stocks = Array.from({ length: 80 }, (_, i) => ({ code: String(100000 + i), name: `옥석 테스트${i}`, market: "KOSPI", marketCap: 1000 - i, fundamentals: { period: "20260930", operatingIncome: 100, revenue: 1000, roe: 12 }, risk: {} }));
-  await page.route("**/api/screener/discovery", route => route.fulfill({ json: { ok: true, stocks, total: stocks.length, counts: { KOSPI: 80, KOSDAQ: 0 }, sources: { KOSPI: { lastModified: "Mon, 07 Dec 2026 09:55:03 GMT" } }, generatedAt: "2026-12-07T10:00:00Z" } }));
-  return context;
+  return setup(page, name, 0, false, true);
 }
 
 test("one click compares base candidates before enriching 60, with more results and no required filters", async ({ page }) => {
@@ -41,6 +49,7 @@ test("one click compares base candidates before enriching 60, with more results 
   expect(requests.filter(url => url.endsWith("/enrich"))).toHaveLength(30);
   await page.locator("#discoverMore").click();
   await expect(page.locator("#discoverMessage")).toContainText("이번 20기업", { timeout: 20000 });
+  await expect(page.locator("#discoverRun")).toBeEnabled();
   expect(requests.filter(url => url.endsWith("/enrich"))).toHaveLength(40);
   const download = page.waitForEvent("download"); await page.locator("#discoverExport").click(); expect((await download).suggestedFilename()).toBe("stock-discovery.csv");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -62,7 +71,7 @@ test("unavailable ratios preserve candidates, continue other evidence and stop r
   expect(attempts).toBe(4); expect(requests.filter(url => url.endsWith("/enrich"))).toHaveLength(30);
   await expect(page.locator("#discoverPages")).toContainText("80기업");
   await expect(page.locator("#discoverRows")).toContainText("유보율");
-  await expect(page.locator("#discoverStats .r-mini-card").filter({ hasText: "핵심 조건 확인" })).toContainText("0종목");
+  await expect(page.locator("#discoverStats .r-mini-card").filter({ hasText: "성장·재무 충족" })).toContainText("0종목");
   expect(errors).toEqual([]);
 });
 
@@ -74,6 +83,38 @@ test("a system-wide KIS failure pauses enrichment while real base candidates rem
   expect(requests.filter(url => url.endsWith("/enrich"))).toHaveLength(1);
   await expect(page.locator("#discoverPages")).toContainText("80기업");
   await expect(page.locator("#discoverRows")).toContainText("정밀 미확인");
+  await expect(page.locator("#discoverPct")).toHaveText("3%");
+});
+
+test("precomputed financials load immediately; fast filters exclude unknowns without provider requests", async ({ page }) => {
+  const { requests, errors } = await setup(page, "precomputed-filters", 200, false, true, true);
+  await expect(page.locator("#discoverPages")).toContainText("80기업");
+  await expect(page.locator("#discoverStage")).toContainText("재무 선별 준비 완료");
+  expect(requests.filter(r => r.endsWith("/enrich"))).toHaveLength(0);
+  await page.locator('[data-discover-preset="quality"]').click();
+  await expect(page.locator("#discoverPages")).toContainText("79기업");
+  await page.locator("#discover-roe").selectOption("8");
+  await expect(page.locator("#discoverPages")).toContainText("40기업");
+  await page.locator("#discover-market").selectOption("KOSDAQ");
+  await expect(page.locator("#discoverPages")).toContainText("0기업");
+  expect(requests.filter(r => r.endsWith("/enrich"))).toHaveLength(0);
+  await page.locator('[data-discover-preset="quality"]').click();
+  await page.locator("#discoverRun").click();
+  await expect.poll(async () => Number(await page.locator("#discoverProgressBar").getAttribute("value"))).toBeGreaterThan(0);
+  expect(Number(await page.locator("#discoverProgressBar").getAttribute("value"))).toBeLessThan(100);
+  await expect(page.locator("#discoverRun")).toBeEnabled({ timeout: 20000 });
+  await expect(page.locator("#discoverPct")).toHaveText("100%");
+  await expect(page.locator("#discoverStats .r-mini-card").filter({ hasText: "성장·재무 충족" })).toContainText("79종목");
+  await expect(page.locator("#discoverBasis")).toContainText("시세·수급 60기업 확인");
+  await expect(page.locator("#discoverErrors")).toBeEmpty();
+  const count = requests.length;
+  await page.locator('[data-discover-preset="low"]').click();
+  await expect(page.locator("#discoverPages")).toContainText("26기업");
+  expect(requests.length).toBe(count);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await page.screenshot({ path: "test-results/discovery-fast-filters-mobile.png", fullPage: false });
+  expect(errors).toEqual([]);
 });
 
 test("blocked market sources still show the official directory with a visible snapshot date", async ({ page }) => {

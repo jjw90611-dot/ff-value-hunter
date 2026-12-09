@@ -1,4 +1,4 @@
-import { rankedDiscovery } from "./discovery-engine.js";
+import { rankedDiscovery, discoveryRecord, needsDiscoveryFetch, matchesDiscovery, DISCOVERY_PRESETS } from "./discovery-engine.js";
 import { csvText } from "./radar-engine.js";
 
 export function initDiscovery({ root, api, getRecords, onRecords, onUniverse, persist, onCompany, onWatch, isWatched, canStart }) {
@@ -10,80 +10,126 @@ export function initDiscovery({ root, api, getRecords, onRecords, onUniverse, pe
     if (/^\d{6,8}$/.test(raw)) return `${raw.slice(0, 4)}.${raw.slice(4, 6)}${raw.length === 8 ? `.${raw.slice(6)}` : ""}`;
     return Number.isFinite(Date.parse(raw)) ? new Date(raw).toISOString().slice(0, 10) : "미확인";
   };
-  const state = { index: null, running: false, stopped: false, page: 0, skipRatios: false, skipQuarters: false };
-  root.innerHTML = `<div class="r-section-head"><div><span class="r-kicker">QUALITY · GROWTH · VALUE · FLOW</span><h2>내 성향으로 주식 옥석 가리기</h2><p>흑자 기업에서 출발해 실적 성장·재무 안정·저가권·외국인 매수 근거를 모읍니다.</p></div></div>
-    <div class="r-discovery-actions"><button id="discoverRun" class="r-button r-button-primary" disabled>내 성향으로 옥석 가리기</button><button id="discoverMore" class="r-button" disabled>다음 60기업 더 확인</button><button id="discoverStop" class="r-button" hidden>중지</button><button id="discoverExport" class="r-button r-button-quiet" disabled>후보 CSV</button></div>
-    <p class="r-footnote">별도 선택 없이 시작합니다. 전체 시장의 공식 기초 실적을 먼저 비교하고, 우선 후보 60기업의 최신 근거를 확인합니다. 모든 조건을 동시에 만족해야만 보이는 방식이 아닙니다.</p>
-    <div id="discoverMessage" class="r-notice" role="status" aria-live="polite">버튼을 누르면 전체 기초 후보를 먼저 표시합니다. 정밀 조회 전의 분기 성장·유보율·부채·52주·수급은 미확인입니다.</div>
-    <div id="discoverStats" class="r-summary-grid"></div><p id="discoverProgress" class="r-footnote"></p>
-    <div class="r-section-head"><div><h3>근거를 비교할 검토 후보</h3><p id="discoverBasis">기초 후보와 핵심 조건을 확인한 기업을 구분합니다.</p></div><label class="r-search"><input id="discoverSearch" type="search" placeholder="기업명 · 종목코드" aria-label="옥석 후보 검색"></label></div>
+  const fields = [
+    ["market", "시장", [["KOSPI", "코스피"], ["KOSDAQ", "코스닥"]]],
+    ["growth", "매출·영업이익 동반 성장", [["2", "2회 이상 연속"], ["3", "3회 이상 연속"]]],
+    ["debt", "부채비율 상한", [["150", "150% 이하"], ["100", "100% 이하"], ["50", "50% 이하"]]],
+    ["reserve", "유보율 하한", [["500", "500% 이상"], ["1000", "1,000% 이상"], ["2000", "2,000% 이상"], ["5000", "5,000% 이상"]]],
+    ["roe", "ROE 하한", [["8", "8% 이상"], ["10", "10% 이상"], ["15", "15% 이상"]]],
+    ["margin", "최근 분기 영업이익률", [["5", "5% 이상"], ["10", "10% 이상"], ["20", "20% 이상"]]],
+    ["cap", "시가총액 하한", [["1000", "1,000억원 이상"], ["3000", "3,000억원 이상"], ["10000", "1조원 이상"]]],
+    ["position", "52주 가격 위치", [["30", "하위 30%"], ["20", "하위 20%"], ["10", "하위 10%"]]],
+    ["foreign", "외국인 순매수", [["foreign1", "최근 1일 순매수"], ["foreign5", "최근 5일 순매수"], ["foreign20", "최근 20일 순매수"]]],
+    ["coverage", "자료 확인율", [["55", "55% 이상"], ["80", "80% 이상"], ["100", "100%"]]],
+  ];
+  const state = { index: null, running: false, stopped: false, page: 0, preset: "all", skipRatios: false, skipQuarters: false };
+  let indexPromise;
+  root.innerHTML = `<div class="r-section-head"><div><span class="r-kicker">QUALITY · GROWTH · VALUE · FLOW</span><h2>내 성향으로 주식 옥석 가리기</h2><p>전체 시장 재무를 먼저 비교하고, 추린 기업의 시세·수급을 KIS로 갱신합니다.</p></div></div>
+    <div class="r-discovery-presets" aria-label="빠른 선별 기준">${[["all", "흑자 기업 전체"], ["quality", "내 성향 · 성장+재무"], ["stable", "재무 튼튼"], ["growth", "3회 연속 성장"], ["low", "저가권+외국인 매수"]].map(([id, label]) => `<button class="r-button r-button-quiet" data-discover-preset="${id}" aria-pressed="${id === "all"}">${label}<small data-preset-count="${id}"></small></button>`).join("")}</div>
+    <div class="r-discovery-filters">${fields.map(([id, label, options]) => `<label class="r-field">${label}<select id="discover-${id}" data-discover-filter="${id}"><option value="">전체</option>${options.map(([value, name]) => `<option value="${value}">${name}</option>`).join("")}</select></label>`).join("")}<label class="r-screen-checkbox"><input id="discoverNetProfit" type="checkbox"> 최근 분기 순이익 흑자</label><label class="r-field">정렬<select id="discoverSort"><option value="score">확인 점수순</option><option value="low">52주 최저가 근접순</option><option value="foreign">외국인 5일 순매수순</option><option value="roe">ROE 높은 순</option><option value="margin">영업이익률 높은 순</option><option value="reserve">유보율 높은 순</option><option value="debt">부채비율 낮은 순</option></select></label></div>
+    <p class="r-footnote">조건을 바꾸면 저장된 전체 자료에 즉시 적용됩니다. 선택한 지표가 미확인인 기업은 해당 조건을 통과시키지 않습니다. 52주·수급은 KIS 확인 후 적용됩니다.</p>
+    <div class="r-discovery-actions"><button id="discoverRun" class="r-button r-button-primary" disabled>선별 기업 시세·수급 확인</button><button id="discoverMore" class="r-button" disabled>다음 60기업 더 확인</button><button id="discoverStop" class="r-button" hidden>중지</button><button id="discoverExport" class="r-button r-button-quiet" disabled>후보 CSV</button></div>
+    <div id="discoverMessage" class="r-notice" role="status" aria-live="polite">전체 재무자료를 불러옵니다. 별도 조건 선택 없이 흑자 기업부터 표시합니다.</div>
+    <div class="r-progress"><div><b id="discoverStage">전체 재무자료 준비</b><span id="discoverPct">0%</span></div><progress id="discoverProgressBar" max="100" value="0" aria-label="옥석 가리기 진행률"></progress><p id="discoverProgress" class="r-footnote"></p></div>
+    <div id="discoverStats" class="r-summary-grid"></div>
+    <div class="r-section-head"><div><h3>근거를 비교할 검토 후보</h3><p id="discoverBasis"></p></div><label class="r-search"><input id="discoverSearch" type="search" placeholder="기업명 · 종목코드" aria-label="옥석 후보 검색"></label></div>
     <div class="r-table-wrap"><table class="r-table"><thead><tr><th>기업 / 시장</th><th>확인 점수</th><th>자료 상태 / ROE</th><th>매출·이익 성장</th><th>유보 / 부채</th><th>52주 위치 / 현재가</th><th>외국인 5일 (주)</th><th>검토 근거 / 남은 확인</th><th>기업 확인</th></tr></thead><tbody id="discoverRows"></tbody></table></div>
     <div class="r-screen-pagination"><span id="discoverPages"></span><div class="r-inline"><button id="discoverPrev" class="r-button r-button-quiet">이전</button><button id="discoverNext" class="r-button r-button-quiet">다음</button></div></div>
-    <details class="r-errors"><summary>선별 기준과 자료 범위</summary><p>확인된 근거에만 가점합니다: 분기 성장 30·재무 안정 25(부채 12·유보 8·ROE 5)·52주 저가 근접 25·외국인 순매수 15·영업흑자 5. 확인율은 자료가 있는 항목의 비중이며 점수는 미확인 항목을 제외해 100점으로 환산하지 않습니다. 점수는 수익률 예측이 아닙니다.</p><p>거래정지·관리·정리매매·스팩·우선주와 음수 부채비율은 기본 후보에서 제외합니다. 기초 파일의 영업흑자·ROE는 연속 성장이나 낮은 부채를 증명하지 않습니다. 핵심 조건 확인은 2회 이상 매출·영업이익 성장·유보율 1,000% 이상·부채 150% 이하·분기 흑자와 가격/수급 자료가 모두 있을 때만 표시합니다. 52주 저가권·외국인 순매수 여부는 별도 근거로 확인하세요.</p><p id="discoverSources">기초 실적의 기준 시점과 정밀 조회 범위를 표시합니다.</p><div id="discoverErrors"></div></details>`;
+    <details class="r-errors"><summary>선별 기준과 자료 범위</summary><p>확인된 근거에만 가점합니다: 분기 성장 30·재무 안정 25(부채 12·유보 8·ROE 5)·52주 저가 근접 25·외국인 순매수 15·영업흑자 5. 확인율은 자료가 있는 항목의 비중입니다. 점수는 수익률 예측이 아닙니다.</p><p>거래정지·관리·정리매매·스팩·우선주와 음수 부채비율은 기본 제외합니다. 재무 조건 확인은 매출·영업이익 2회 이상 연속 성장, 유보율 1,000% 이상, 부채 150% 이하, 최근 분기 영업흑자입니다. 시세·수급까지 확보해야 핵심 조건 확인으로 표시합니다. 저가권과 순매수 여부는 각각의 필터로 좁힐 수 있습니다.</p><p id="discoverSources"></p></details>
+    <div id="discoverErrors" class="r-footnote" role="status"></div>`;
   const message = (text, warning = false) => { $("discoverMessage").textContent = text; $("discoverMessage").classList.toggle("r-message-error", warning); };
-  const rows = () => rankedDiscovery(state.index?.stocks || [], getRecords(), $("discoverSearch").value);
+  const filters = () => ({ ...Object.fromEntries(fields.map(([id]) => [id, $(`discover-${id}`).value])), netProfit: $("discoverNetProfit").checked, sort: $("discoverSort").value });
+  const rows = () => rankedDiscovery(state.index?.stocks || [], getRecords(), $("discoverSearch").value, filters());
+  function progress(done, total, stage, detail = "") {
+    const pct = total ? Math.min(100, Math.floor(done / total * 100)) : 0;
+    $("discoverStage").textContent = stage; $("discoverPct").textContent = `${pct}%`; $("discoverProgressBar").value = pct; $("discoverProgress").textContent = detail;
+  }
   function render() {
     const all = rankedDiscovery(state.index?.stocks || [], getRecords()), found = rows();
     state.page = Math.max(0, Math.min(state.page, Math.ceil(found.length / 40) - 1));
-    const checked = (state.index?.stocks || []).filter(stock => getRecords().get(stock.code)?.discoveryAt).length;
-    $("discoverStats").innerHTML = [["전체 시장", state.index?.total || 0], ["검토 후보", all.length], ["정밀 조회 시도", checked], ["핵심 조건 확인", all.filter(row => row.discovery.verified).length]].map(([label, value]) => `<div class="r-mini-card"><span>${label}</span><b>${fmt(value)}종목</b></div>`).join("");
-    $("discoverBasis").textContent = `기초 후보를 포함한 ${fmt(found.length)}기업 · 미확인은 통과로 간주하지 않습니다.`;
+    const financialCount = (state.index?.stocks || []).filter(s => { const r = discoveryRecord(s, getRecords().get(s.code)); return Number.isFinite(r.ratio?.reserveRatio) && Number.isFinite(r.ratio?.debtRatio) && r.quarters?.length; }).length;
+    $("discoverStats").innerHTML = [["전체 시장", state.index?.total || 0], ["재무 확인", financialCount], ["빠른 조건 결과", found.length], ["성장·재무 충족", all.filter(row => row.discovery.financialQualified).length]].map(([label, value]) => `<div class="r-mini-card"><span>${label}</span><b>${fmt(value)}종목</b></div>`).join("");
+    for (const [name, f] of Object.entries(DISCOVERY_PRESETS)) root.querySelector(`[data-preset-count="${name}"]`).textContent = ` ${fmt(all.filter(r => matchesDiscovery(r, f)).length)}`;
+    root.querySelectorAll("[data-discover-preset]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.discoverPreset === state.preset)));
+    $("discoverBasis").textContent = `${fmt(found.length)}기업 · KIS 시세·수급 ${fmt(all.filter(r => Number.isFinite(r.position52) && Number.isFinite(r.foreign5)).length)}기업 확인 · 선택 지표 미확인은 제외`;
     $("discoverRows").innerHTML = found.slice(state.page * 40, (state.page + 1) * 40).map(row => {
       const d = row.discovery;
-      return `<tr><td><b>${escape(row.name)}</b><small>${row.code} · ${row.market}</small></td><td><b>${fmt(d.score, 1)} / 100</b><small>확인율 ${d.coverage}%</small></td><td><b class="${d.verified ? "r-ok" : ""}">${d.label}</b><small>ROE ${fmt(d.roe, 2)}% · 기초 ${date(row.fundamentals?.period)}</small></td><td>${d.parts.growth === null ? "미확인" : d.growth ? `${d.growth}회 동반 증가` : "연속 성장 미충족"}<small>${date(row.quarters?.at(-1)?.period)}</small></td><td>유보 ${fmt(row.ratio?.reserveRatio, 1)}%<small>부채 ${fmt(row.ratio?.debtRatio, 1)}% · ${date(row.ratio?.period)}</small></td><td>${fmt(row.position52, 2)}%<small>${fmt(row.price)}원 · ${date(row.quoteAt)}</small></td><td>${fmt(row.foreign5)}<small>기준 ${date(row.foreignAsOf)}</small></td><td>${escape(d.reasons.slice(0, 4).join(" · ") || "추가 확인 필요")}<small>${escape(d.missing.length ? `미확인: ${d.missing.join(" · ")}` : d.risks.join(" · ") || "핵심 자료 확인")}</small></td><td><button class="r-button r-button-quiet" data-discover-company="${row.code}">기업 검증</button><button class="r-star ${isWatched(row.code) ? "active" : ""}" data-discover-watch="${row.code}" aria-label="${escape(row.name)} 관심 종목">${isWatched(row.code) ? "★" : "☆"}</button></td></tr>`;
-    }).join("") || '<tr><td colspan="9" class="r-table-empty">옥석 가리기를 시작하면 실제 기초 실적이 있는 후보부터 표시합니다.</td></tr>';
+      return `<tr><td><b>${escape(row.name)}</b><small>${row.code} · ${row.market}</small></td><td><b>${fmt(d.score, 1)} / 100</b><small>확인율 ${d.coverage}%</small></td><td><b class="${d.verified || d.financialQualified ? "r-ok" : ""}">${d.label}</b><small>ROE ${fmt(d.roe, 2)}% · 영업이익률 ${fmt(d.operatingMargin, 1)}%</small>${row.financialUrl ? `<a class="r-footnote" href="${escape(row.financialUrl)}" target="_blank" rel="noopener noreferrer">NAVER 확정 분기 · ${date(row.quarters?.at(-1)?.period)}</a>` : `<small>기초 ${date(row.fundamentals?.period)}</small>`}</td><td>${d.parts.growth === null ? "비교자료 부족" : d.growth ? `${d.growth}회 동반 증가` : "연속 성장 미충족"}<small>${date(row.quarters?.at(-1)?.period)}</small></td><td>유보 ${fmt(row.ratio?.reserveRatio, 1)}%<small>부채 ${fmt(row.ratio?.debtRatio, 1)}% · ${date(row.ratio?.period)}</small></td><td>${fmt(row.position52, 2)}%<small>${fmt(row.price)}원 · ${date(row.quoteAt)}</small></td><td>${fmt(row.foreign5)}<small>기준 ${date(row.foreignAsOf)}</small></td><td>${escape(d.reasons.slice(0, 4).join(" · ") || "추가 확인 필요")}<small>${escape(d.missing.length ? `미확인: ${d.missing.join(" · ")}` : d.risks.join(" · ") || "핵심 자료 확인")}</small></td><td><button class="r-button r-button-quiet" data-discover-company="${row.code}">기업 검증</button><button class="r-star ${isWatched(row.code) ? "active" : ""}" data-discover-watch="${row.code}" aria-label="${escape(row.name)} 관심 종목">${isWatched(row.code) ? "★" : "☆"}</button></td></tr>`;
+    }).join("") || `<tr><td colspan="9" class="r-table-empty">${state.index ? "선택한 조건을 확인한 기업이 없습니다. 조건을 완화하거나, 52주·수급 조건을 해제한 뒤 시세·수급을 확인하세요." : "전체 재무자료를 준비하고 있습니다."}</td></tr>`;
     $("discoverPages").textContent = `${fmt(found.length)}기업 · ${found.length ? state.page * 40 + 1 : 0}~${Math.min(found.length, (state.page + 1) * 40)} 표시`;
     $("discoverPrev").disabled = !state.page; $("discoverNext").disabled = (state.page + 1) * 40 >= found.length;
     $("discoverExport").disabled = !found.length; $("discoverMore").disabled = state.running || !state.index;
-    const sources = Object.entries(state.index?.sources || {}).map(([market, source]) => `${market}: ${typeof source === "string" ? source : date(source.lastModified || source.downloadedAt)}`);
-    $("discoverSources").textContent = `기초 파일 수집 ${date(state.index?.generatedAt || state.index?.fetchedAt)}. ${sources.join(" / ")}. 빠른 정밀 확인은 한 번에 60기업입니다. 전체 기업의 성장·유보·부채·가격·수급을 검증한 결과가 아닙니다.`;
+    $("discoverSources").textContent = `KIS 전체 목록 수집 ${date(state.index?.generatedAt || state.index?.fetchedAt)}. 재무: ${state.index?.financials?.source || "기업별 조회 자료"}, 수집 ${date(state.index?.financials?.generatedAt)}, ${fmt(state.index?.financials?.available)}기업. 예상치 제외·개별 분기 금액(억원). 가격·수급은 KIS로 한 번에 60기업 갱신합니다. 재무 갱신이 7일 넘게 지연된 사전 자료는 새 선별에 쓰지 않습니다.`;
   }
   const lock = value => { $("discoverRun").disabled = value; $("discoverMore").disabled = value || !state.index; $("discoverStop").hidden = !value; };
+  async function loadIndex() {
+    if (!indexPromise) indexPromise = (async () => {
+      const index = await api("/discovery"); state.index = index;
+      await onUniverse(index);
+      await onRecords(index.stocks.filter(s => s.financials).map(s => discoveryRecord(s, getRecords().get(s.code))));
+      render(); return index;
+    })().catch(error => { indexPromise = null; throw error; });
+    return indexPromise;
+  }
   async function start() {
     if (state.running || !canStart()) { message("진행 중인 조회를 마친 뒤 시작하세요."); return; }
     state.running = true; state.stopped = false; state.skipRatios = false; state.skipQuarters = false; lock(true);
     let done = 0, reads = 0, cache = 0, fatal = null;
     try {
-      message("공식 KIS 전체 기초 실적을 불러와 검토 후보를 정리합니다.");
-      state.index = await api("/discovery"); await onUniverse(state.index); render();
-      const all = rankedDiscovery(state.index.stocks, getRecords());
-      const queue = all.filter(stock => !(getRecords().get(stock.code)?.discoveryAt && Date.now() - new Date(getRecords().get(stock.code).discoveryAt).getTime() < 21600000)).slice(0, 60);
-      if (!queue.length) { message("저장된 자료로 후보를 비교했습니다. 정밀 자료는 6시간 동안 재사용합니다."); return; }
-      message(`기초 후보 ${fmt(all.length)}기업을 표시했습니다. 우선 ${queue.length}기업의 분기 실적·가격·수급을 확인합니다.`);
+      if (!state.index) { message("전체 시장 재무자료를 불러옵니다."); progress(0, 1, "1단계 · 전체 재무자료 준비"); }
+      await loadIndex();
+      const all = rows(), queue = all.filter(stock => needsDiscoveryFetch(stock)).slice(0, 60);
+      if (!queue.length) { progress(1, 1, "선별 완료 · 추가 조회 없음"); message(all.length ? "저장된 자료로 후보를 비교했습니다. 시세·수급은 5분 동안 재사용합니다." : "선택한 조건의 확인 자료가 없습니다. 재무 조건부터 좁힌 뒤 시세·수급을 확인하세요."); return; }
+      message(`빠른 조건으로 ${fmt(all.length)}기업을 추렸습니다. 이번 ${queue.length}기업의 시세·수급과 부족한 재무자료를 확인합니다.`);
       $("discoverErrors").textContent = "";
+      const started = Date.now();
+      const update = () => {
+        const remaining = done ? Math.ceil((Date.now() - started) / done * (queue.length - done) / 1000) : null;
+        progress(done, queue.length, `${state.stopped ? "중단 · 이어서 확인 가능" : done === queue.length ? "시세·수급 조회 완료" : "2단계 · 선별 기업 시세·수급 확인"}`, `이번 조회 ${done}/${queue.length}기업 · 캐시 ${cache} · 제공처 조회 시도 ${reads}${remaining && !state.stopped ? ` · 남은 시간 약 ${remaining}초` : ""} · 진행률은 조회 처리 기준입니다.`);
+      };
+      update();
       const process = async batch => {
         const result = await api("/enrich", { codes: batch.map(row => row.code), skipRatios: state.skipRatios, skipQuarters: state.skipQuarters });
         const merged = result.records.map(record => {
           const previous = getRecords().get(record.code) || {};
-          if (state.skipRatios && !record.ratio) { record.ratio = previous.ratio || null; record.ratioAt = previous.ratioAt; }
-          if (state.skipQuarters && !record.quartersLoaded) { record.quarters = previous.quarters || []; record.quartersLoaded = previous.quartersLoaded || false; record.quartersAt = previous.quartersAt; }
-          const useful = record.ratio || record.quoteLoaded || record.quartersLoaded;
-          if (useful) record.discoveryAt = new Date().toISOString();
+          // A failed stage cannot erase a successful saved stage, or mark missing finance complete.
+          if (!record.ratio) { record.ratio = previous.ratio || null; record.ratioAt = previous.ratioAt; }
+          if (!record.quartersLoaded && previous.quarters?.length) { record.quarters = previous.quarters; record.quartersLoaded = true; record.quartersAt = previous.quartersAt; }
+          const combined = { ...previous, ...record, discoveryAttemptAt: new Date().toISOString() };
+          if (!record.quoteLoaded && previous.quoteLoaded) for (const key of ["quoteLoaded", "quoteAt", "price", "position52", "high52", "low52", "distanceLow"]) combined[key] = previous[key];
+          if (!record.foreignLoaded && previous.foreignLoaded) for (const key of ["foreignLoaded", "foreignAt", "foreign1", "foreign5", "foreign20", "foreignAsOf"]) combined[key] = previous[key];
+          if (!needsDiscoveryFetch({ ...combined, discoveryAttemptAt: null })) combined.discoveryAt = combined.discoveryAttemptAt;
           reads += record.providerReads || 0; cache += record.cacheHits || 0;
-          return { ...previous, ...record };
+          return combined;
         });
         if (result.records.every(record => record.errorDetails?.some(detail => detail.stage === "ratios"))) state.skipRatios = true;
         if (result.records.every(record => record.errorDetails?.some(detail => detail.stage === "quarters"))) state.skipQuarters = true;
         await onRecords(merged);
         const errors = merged.flatMap(record => record.errors || []);
-        if (errors.length) $("discoverErrors").textContent = `정밀 조회 보류 사유: ${[...new Set(errors)].slice(0, 4).join(" / ")}`;
+        if (errors.length) $("discoverErrors").textContent = `추가 조회 보류 사유: ${[...new Set(errors)].slice(0, 4).join(" / ")}`;
         if (result.halt) { fatal = result.halt; state.stopped = true; }
-        done += batch.length;
-        $("discoverProgress").textContent = `이번 정밀 조회 ${done}/${queue.length} · 캐시 ${cache} · 제공처 조회 시도 ${reads} · ${state.skipRatios ? "유보·부채 연결 보류, 다른 근거 확인 중" : "기업별 근거 수집"}`;
-        render();
+        done += batch.length; update(); render();
       };
       let next = Math.min(2, queue.length);
       if (!state.stopped) await process(queue.slice(0, next));
       const worker = async () => { while (!state.stopped && next < queue.length) { const batch = queue.slice(next, next + 2); next += batch.length; try { await process(batch); } catch (error) { state.stopped = true; fatal ||= { message: error.message }; } } };
-      await Promise.all([worker(), worker()]);
-      message(fatal ? `KIS 정밀 조회를 잠시 중단했습니다. ${fatal.message} 기초 후보는 계속 비교할 수 있으며 미확인 값은 빈 값으로 표시합니다.` : state.stopped ? "현재까지의 후보와 근거를 저장했습니다. 다시 시작하면 이어서 확인합니다." : `기초 후보와 이번 ${done}기업의 추가 근거를 정리했습니다.${state.skipRatios ? " 유보율·부채는 연결 보류 상태입니다. 다른 지표의 확인 여부를 함께 보세요." : ""}`, Boolean(fatal));
+      await Promise.all([worker(), worker()]); update();
+      message(fatal ? `KIS 정밀 조회를 잠시 중단했습니다. ${fatal.message} 기초 후보는 계속 비교할 수 있습니다.` : state.stopped ? "현재까지의 결과를 저장했습니다. 다시 시작하면 이어서 확인합니다." : `이번 ${done}기업의 추가 근거를 정리했습니다.${state.skipRatios ? " 일부 유보율·부채는 연결 보류 상태입니다. 보류 사유를 아래에 표시했습니다." : " 빠른 조건을 바꾸면 추가 호출 없이 다시 선별합니다."}`, Boolean(fatal));
     } catch (error) {
-      state.stopped = true;
-      message(`정밀 조회를 완료하지 못했습니다. ${error.message} 기초 후보와 기존 확인 자료는 유지합니다.`, true);
+      state.stopped = true; $("discoverStage").textContent = "연결 오류 · 이어서 확인 가능";
+      message(`정밀 조회를 완료하지 못했습니다. ${error.message} 기존 확인 자료는 유지합니다.`, true);
     } finally { await persist(); state.running = false; lock(false); render(); }
   }
   $("discoverRun").addEventListener("click", start); $("discoverMore").addEventListener("click", start);
   $("discoverStop").addEventListener("click", () => { state.stopped = true; message("진행 중인 배치가 끝나면 저장하고 중지합니다."); });
+  const changed = () => { state.page = 0; state.preset = "custom"; render(); };
+  root.querySelectorAll("[data-discover-filter]").forEach(input => input.addEventListener("change", changed));
+  $("discoverNetProfit").addEventListener("change", changed); $("discoverSort").addEventListener("change", changed);
+  root.querySelectorAll("[data-discover-preset]").forEach(button => button.addEventListener("click", () => {
+    state.preset = button.dataset.discoverPreset; const preset = DISCOVERY_PRESETS[state.preset];
+    for (const [key] of fields) $(`discover-${key}`).value = preset[key] || "";
+    $("discoverNetProfit").checked = false; state.page = 0; render();
+  }));
   $("discoverSearch").addEventListener("input", () => { state.page = 0; render(); });
   $("discoverPrev").addEventListener("click", () => { state.page--; render(); }); $("discoverNext").addEventListener("click", () => { state.page++; render(); });
   $("discoverRows").addEventListener("click", event => {
@@ -91,9 +137,14 @@ export function initDiscovery({ root, api, getRecords, onRecords, onUniverse, pe
     const company = event.target.closest("[data-discover-company]"); if (company) { const stock = state.index.stocks.find(row => row.code === company.dataset.discoverCompany); if (stock) onCompany(stock); }
   });
   $("discoverExport").addEventListener("click", () => {
-    const text = csvText(["코드", "기업", "시장", "확인점수", "확인율_%", "상태", "기초실적기간", "ROE_%", "연속성장", "유보율_%", "부채비율_%", "52주위치_%", "외국인5일_주", "수급기준일", "검토근거", "미확인"], rows().map(row => [row.code, row.name, row.market, row.discovery.score, row.discovery.coverage, row.discovery.label, row.fundamentals?.period, row.discovery.roe, row.discovery.growth, row.ratio?.reserveRatio, row.ratio?.debtRatio, row.position52, row.foreign5, row.foreignAsOf, row.discovery.reasons.join(" · "), row.discovery.missing.join(" · ")]));
+    const text = csvText(["코드", "기업", "시장", "확인점수", "확인율_%", "상태", "재무출처", "재무기준분기", "ROE_%", "영업이익률_%", "연속성장", "유보율_%", "부채비율_%", "52주위치_%", "시세조회일시", "외국인5일_주", "수급기준일", "검토근거", "미확인"], rows().map(row => [row.code, row.name, row.market, row.discovery.score, row.discovery.coverage, row.discovery.label, row.financialSource || "KIS", row.quarters?.at(-1)?.period, row.discovery.roe, row.discovery.operatingMargin, row.discovery.growth, row.ratio?.reserveRatio, row.ratio?.debtRatio, row.position52, row.quoteAt, row.foreign5, row.foreignAsOf, row.discovery.reasons.join(" · "), row.discovery.missing.join(" · ")]));
     const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" })); const a = document.createElement("a"); a.href = url; a.download = "stock-discovery.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
   render();
-  return { isRunning: () => state.running, render, ready(index) { if (index?.stocks?.some(stock => stock.fundamentals)) state.index = index; $("discoverRun").disabled = false; render(); } };
+  return { isRunning: () => state.running, render, ready(index) {
+    if (index?.stocks?.some(stock => stock.fundamentals)) state.index = index;
+    $("discoverRun").disabled = false; render();
+    loadIndex().then(() => { if (!state.running) { progress(1, 1, "1단계 · 전체 재무 선별 준비 완료", "재무 조건은 즉시 적용됩니다. 시세·수급 확인을 누르면 선별 기업을 갱신합니다."); message("전체 재무자료를 준비했습니다. 빠른 조건으로 즉시 추리거나 시세·수급 확인을 시작하세요."); } })
+      .catch(error => { if (!state.running) { $("discoverStage").textContent = "전체 재무자료 연결 확인 필요"; message(`전체 재무자료를 불러오지 못했습니다. ${error.message}`, true); } });
+  } };
 }

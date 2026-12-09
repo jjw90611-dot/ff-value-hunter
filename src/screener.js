@@ -2,6 +2,7 @@ import { seoulDate } from "../public/radar-engine.js";
 import { validateScreen, standaloneQuarters, fiscalMonth, latestFinancialRatio, financialGate, evaluateScreen, priceRange, foreignTotals } from "../public/screener-engine.js";
 import bundledUniverse from "./data/stock-universe.json" with { type: "json" };
 import { kisFailure, kisRows } from "./kis-errors.js";
+import { usableFinancials } from "./public-financials.js";
 
 const memory = new Map(), pending = new Map();
 const PREFIX = "https://ff-value-hunter-cache.local/full-market-v1/";
@@ -104,15 +105,29 @@ async function scanStock(env, code, filters, services, refreshPrice, options = {
       if (result.cached) record.cacheHits++;
       return result;
     } catch (error) {
-      const detail = kisFailure(error, name, env);
-      const label = name === "ratios" ? "재무비율" : name === "quarters" ? "분기 손익" : name === "quote" ? "시세" : name === "identity" ? "결산월" : "외국인 수급";
+      const detail = name === "financials" ? { stage: name, kind: "public_financials", systemic: false, httpStatus: Number.isInteger(error.httpStatus) ? error.httpStatus : null, message: "공개 재무 연결 보류 · 기존 KIS 재무 경로로 확인합니다." } : kisFailure(error, name, env);
+      const label = name === "financials" ? "공개 재무" : name === "ratios" ? "재무비율" : name === "quarters" ? "분기 손익" : name === "quote" ? "시세" : name === "identity" ? "결산월" : "외국인 수급";
       record.errorDetails.push(detail);
       record.errors.push(`${label}: ${detail.message}${detail.code ? ` (${detail.code})` : ""}${detail.httpStatus ? ` [HTTP ${detail.httpStatus}]` : ""}`);
       return null;
     }
   };
   const today = seoulDate();
-  const ratios = options.skipRatios ? null : await read("ratios", 21600, async () => {
+  let financial = services.financialSnapshot?.records?.[code];
+  if (!usableFinancials(financial)) {
+    financial = services.publicFinancials ? (await read("financials", 21600, () => services.publicFinancials(code)))?.data : null;
+  }
+  if (!usableFinancials(financial)) financial = null;
+  if (financial) {
+    record.financialSource = financial.financialSource; record.financialUrl = financial.financialUrl; record.financialUnit = financial.financialUnit;
+    record.financialAt = financial.financialAt;
+    record.ratioSource = "NAVER"; record.quartersSource = "NAVER";
+    record.quarters = financial.quarters || []; record.quartersLoaded = record.quarters.length > 0; record.quartersAt = financial.financialAt;
+    record.ratio = financial.ratio; record.ratioAt = financial.financialAt;
+    record.cacheHits++;
+  }
+  const hasRatio = Number.isFinite(record.ratio?.reserveRatio) && Number.isFinite(record.ratio?.debtRatio);
+  const ratios = hasRatio || options.skipRatios ? null : await read("ratios", 21600, async () => {
     let res;
     try { res = await services.kisFinancialRatio(env, code, "1"); }
     catch (error) {
@@ -126,33 +141,40 @@ async function scanStock(env, code, filters, services, refreshPrice, options = {
     }
     return ratio;
   });
-  record.ratio = ratios?.data || null; record.ratioAt = ratios?.fetchedAt || null;
+  if (ratios?.data) { record.ratio = ratios.data; record.ratioAt = ratios.fetchedAt; record.ratioSource = "KIS"; }
   if (!options.relaxed && financialGate(record.ratio, filters) !== true) return { ...record, screening: evaluateScreen(record, filters) };
+  if (!options.relaxed && record.quartersLoaded && evaluateScreen(record, filters).pass === false) return { ...record, screening: evaluateScreen(record, filters) };
   if (record.errorDetails.some(detail => detail.systemic)) return { ...record, screening: evaluateScreen(record, filters) };
 
   const results = await Promise.allSettled([
     read("quote", 300, async () => (await services.kisCurrentPrice(env, code)).output || {}, refreshPrice),
-    options.skipQuarters ? null : read("quarters", 21600, async () => {
+    options.skipQuarters || record.quartersLoaded ? null : read("quarters", 21600, async () => {
       const result = await services.kisIncomeStatement(env, code, "1");
       return kisRows(result.output).filter(row => /^\d{6}$/.test(String(row.stac_yymm || "")) && row.stac_yymm <= today.slice(0, 6))
         .map(row => ({ stac_yymm: row.stac_yymm, sale_account: row.sale_account, bsop_prti: row.bsop_prti }));
     }),
+    options.relaxed ? read("investors", 300, async () => foreignTotals(kisRows((await services.kisInvestor(env, code)).output), today), refreshPrice) : null,
   ]);
   const quote = results[0].status === "fulfilled" ? results[0].value : null;
   const income = results[1].status === "fulfilled" ? results[1].value : null;
   let month = fiscalMonth(quote?.data?.stac_month);
-  if (!month && services.kisSearchStockInfo) {
+  if (!month && !record.quartersLoaded && services.kisSearchStockInfo) {
     const identity = await read("identity", 86400, async () => (await services.kisSearchStockInfo(env, code)).output);
     const info = Array.isArray(identity?.data) ? identity.data[0] : identity?.data;
     month = fiscalMonth(info?.setl_mmdd);
   }
   record.fiscalMonth = month;
-  if (income && month) { record.quarters = standaloneQuarters(income.data, month); record.quartersLoaded = record.quarters.length > 0; record.quartersAt = income.fetchedAt; }
-  if (!month) record.errors.push("결산월 미확인 · 개별 분기 환산 보류");
+  if (income && month) {
+    record.quarters = standaloneQuarters(income.data, month); record.quartersLoaded = record.quarters.length > 0; record.quartersAt = income.fetchedAt;
+    if (record.quartersLoaded) { record.quartersSource = "KIS"; record.financialSource = "KIS"; record.financialAt = income.fetchedAt; record.financialUrl = null; record.financialUnit = "KIS 원자료"; }
+  }
+  if (!month && !record.quartersLoaded) record.errors.push("결산월 미확인 · 개별 분기 환산 보류");
   if (quote) { Object.assign(record, priceRange(quote.data)); record.quoteLoaded = true; record.quoteAt = quote.fetchedAt; }
+  const parallelInvestor = options.relaxed && results[2].status === "fulfilled" ? results[2].value : null;
+  if (parallelInvestor) { Object.assign(record, parallelInvestor.data); record.foreignLoaded = true; record.foreignAt = parallelInvestor.fetchedAt; }
   if ((!options.relaxed && evaluateScreen(record, filters).pass !== true) || record.errorDetails.some(detail => detail.systemic)) return { ...record, screening: evaluateScreen(record, filters) };
 
-  const investor = await read("investors", 300, async () => foreignTotals(kisRows((await services.kisInvestor(env, code)).output), today), refreshPrice);
+  const investor = options.relaxed ? null : await read("investors", 300, async () => foreignTotals(kisRows((await services.kisInvestor(env, code)).output), today), refreshPrice);
   if (investor) { Object.assign(record, investor.data); record.foreignLoaded = true; record.foreignAt = investor.fetchedAt; }
   return { ...record, screening: evaluateScreen(record, filters) };
 }
@@ -162,8 +184,13 @@ export async function handleScreener(request, env, services) {
   try {
     if (path === "/discovery") {
       if (request.method !== "GET") fail("GET 요청만 지원합니다.", 405);
-      return json({ ok: true, ...bundledUniverse, total: bundledUniverse.stocks.length, fetchedAt: bundledUniverse.generatedAt,
-        counts: { KOSPI: bundledUniverse.stocks.filter(stock => stock.market === "KOSPI").length, KOSDAQ: bundledUniverse.stocks.filter(stock => stock.market === "KOSDAQ").length }, note: "공식 KIS 마스터의 기초 실적 · 분기 성장/유보율/부채/52주/수급은 정밀 조회 전까지 미확인" });
+      const financials = services.financialSnapshot;
+      const stocks = bundledUniverse.stocks.map(stock => {
+        const financial = financials?.records?.[stock.code];
+        return usableFinancials(financial) ? { ...stock, financials: financial } : stock;
+      });
+      return json({ ok: true, ...bundledUniverse, stocks, financials: financials ? { generatedAt: financials.generatedAt, available: stocks.filter(s => s.financials).length, requested: financials.requested, source: financials.source } : null, total: stocks.length, fetchedAt: bundledUniverse.generatedAt,
+        counts: { KOSPI: stocks.filter(stock => stock.market === "KOSPI").length, KOSDAQ: stocks.filter(stock => stock.market === "KOSDAQ").length }, note: "KIS 전체 목록 + NAVER 확정 분기 재무 사전 집계 · 시세와 수급은 KIS 갱신" });
     }
     services.requireEnv(env, ["KIS_APP_KEY", "KIS_APP_SECRET"]);
     if (path === "/universe") {
