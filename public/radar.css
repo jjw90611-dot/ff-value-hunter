@@ -280,3 +280,11 @@
 #discoverProgressBar { width:100%; }
 #discoverErrors { overflow-wrap:anywhere; }
 @media(max-width:600px) { .r-discovery-filters { grid-template-columns:repeat(2,minmax(0,1fr)); } .r-discovery-filters .r-field { min-width:0; } }
+.r-price-range { display:grid; grid-template-columns:1fr 1.1fr 1fr; gap:12px; min-width:270px; align-items:end; font-variant-numeric:tabular-nums; }
+.r-price-range > span { text-align:center; font-weight:500; }
+.r-price-range small { white-space:nowrap; }
+.r-price-range .r-price-current { color:var(--r-text); font-weight:700; }
+.r-price-range .r-price-emphasis { font-weight:950; font-size:1.12em; color:var(--r-accent); }
+.r-price-near,.r-value-low { font-weight:850; color:var(--r-accent); }
+.r-valuation { min-width:130px; font-variant-numeric:tabular-nums; }
+.r-profit-loss { color:var(--r-red); font-weight:750; }

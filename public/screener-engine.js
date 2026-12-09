@@ -76,8 +76,38 @@ export function priceRange(quote = {}) {
   const valid = price > 0 && low52 > 0 && high52 > low52;
   return { price, high52: high52 > 0 ? high52 : null, low52: low52 > 0 ? low52 : null,
     position52: valid ? round((price - low52) / (high52 - low52) * 100) : null,
-    distanceLow: valid ? round((price / low52 - 1) * 100) : null,
+    distanceLow: price > 0 && low52 > 0 ? round((price / low52 - 1) * 100) : null,
+    quoteValuation: { per: number(quote.per), pbr: number(quote.pbr), eps: number(quote.eps), bps: number(quote.bps), source: "KIS" },
     foreignCurrent: number(quote.frgn_ntby_qty), currentChange: number(quote.prdy_ctrt), volume: number(quote.acml_vol) };
+}
+
+export function profitEvidence(record = {}) {
+  const rows = [...(record.quarters || [])].sort((a, b) => a.period.localeCompare(b.period)), latest = rows.at(-1);
+  const byPeriod = new Map(rows.map(row => [row.period, row]));
+  const four = latest ? Array.from({ length: 4 }, (_, i) => byPeriod.get(shiftPeriod(latest.period, -3 * i))) : [];
+  const total = key => four.length === 4 && four.every(row => Number.isFinite(row?.[key])) ? four.reduce((sum, row) => sum + row[key], 0) : null;
+  const annual = record.annual && latest && record.annual.period <= latest.period && record.annual.period >= shiftPeriod(latest.period, -18) ? record.annual : null;
+  const values = [latest?.operatingIncome, latest?.netIncome, total("operatingIncome"), total("netIncome"), annual?.operatingIncome, annual?.netIncome];
+  return { quarter: latest || null, ttm: { period: latest?.period || null, operatingIncome: values[2], netIncome: values[3] }, annual, complete: values.every(Number.isFinite),
+    pass: values.some(v => Number.isFinite(v) && v <= 0) ? false : values.every(v => Number.isFinite(v) && v > 0) ? true : null };
+}
+
+export function priceEvidence(record = {}) {
+  const low = record.low52 > 0 ? record.low52 : null, high = record.high52 > 0 ? record.high52 : null, price = record.price > 0 ? record.price : null;
+  const distanceLow = low && price ? round((price / low - 1) * 100) : null;
+  const distanceHigh = high && price ? round((high - price) / high * 100) : null;
+  const nearLow = distanceLow !== null && Math.abs(distanceLow) <= 10 && (distanceHigh === null || Math.abs(distanceHigh) > 10 || Math.abs(distanceLow) <= Math.abs(distanceHigh));
+  const nearHigh = !nearLow && distanceHigh !== null && Math.abs(distanceHigh) <= 10;
+  return { low, high, price, distanceLow, nearLow, nearHigh };
+}
+
+export function valuationEvidence(record = {}) {
+  const data = record.quoteValuation || record.valuation || {};
+  // Public quarter EPS is standalone EPS; its sign alone cannot invalidate a positive trailing PER.
+  const perLoss = (Number.isFinite(data.per) && data.per < 0) || (Boolean(record.quoteValuation) && Number.isFinite(data.eps) && data.eps < 0);
+  const capitalLoss = (Number.isFinite(data.bps) && data.bps <= 0) || (Number.isFinite(data.pbr) && data.pbr < 0);
+  return { ...data, perLoss, capitalLoss, per: !perLoss && data.per > 0 ? data.per : null, pbr: !capitalLoss && data.pbr > 0 ? data.pbr : null,
+    at: record.quoteValuation ? record.quoteAt : data.period, source: record.quoteValuation ? "KIS" : data.source };
 }
 
 export function foreignTotals(raw, today) {
@@ -117,8 +147,9 @@ export function sortScreenRows(rows, mode = "low", foreignPeriod = "foreign5") {
     if (bv === null || bv === undefined) return -1;
     return ascending ? av - bv : bv - av;
   };
-  return [...rows].sort((a, b) => mode === "foreign" ? compare(a, b, foreignPeriod) || compare(a, b, "position52", true)
-    : mode === "reserve" ? compare(a, b, "reserveRatio") || compare(a, b, "position52", true)
-    : mode === "debt" ? compare(a, b, "debtRatio", true) || compare(a, b, "position52", true)
-    : compare(a, b, "position52", true) || compare(a, b, foreignPeriod));
+  const normalized = rows.map(row => ({ ...row, distanceLow: priceEvidence(row).distanceLow }));
+  return normalized.sort((a, b) => mode === "foreign" ? compare(a, b, foreignPeriod) || compare(a, b, "distanceLow", true)
+    : mode === "reserve" ? compare(a, b, "reserveRatio") || compare(a, b, "distanceLow", true)
+    : mode === "debt" ? compare(a, b, "debtRatio", true) || compare(a, b, "distanceLow", true)
+    : compare(a, b, "distanceLow", true) || compare(a, b, foreignPeriod));
 }

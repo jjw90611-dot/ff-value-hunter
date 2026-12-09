@@ -4,18 +4,21 @@ import { screenerServices } from "../screener-fixtures.js";
 import bundledUniverse from "../../src/data/stock-universe.json" with { type: "json" };
 import { standaloneQuarters } from "../../public/screener-engine.js";
 import { cumulativeIncome } from "../screener-fixtures.js";
+import { parsePublicFinancials, parsePublicAnnuals } from "../../src/public-financials.js";
+import zaramQuarter from "../data/naver-quarter-389020-20261209.json" with { type: "json" };
+import zaramAnnual from "../data/naver-annual-389020-20261209.json" with { type: "json" };
 
 async function setup(page, name, delay = 0, advanced = true, quick = false, precomputed = false) {
   const errors = [], requests = [], services = screenerServices();
   page.on("pageerror", e => errors.push(e.message));
   services.loadStockUniverse = async market => Array.from({ length: 60 }, (_, i) => ({ code: String((market === "K" ? 100000 : 200000) + i), name: `${market === "K" ? "코스피" : "코스닥"} 테스트${i}`, marketCap: 1000 - i, flags: {} }));
-  services.kisCurrentPrice = async (_env, code) => ({ output: { stac_month: "12", stck_prpr: String(10000 + (+code % 60) * 100), w52_hgpr: "20000", w52_lwpr: "10000" } });
+  services.kisCurrentPrice = async (_env, code) => ({ output: { stac_month: "12", stck_prpr: String(10000 + (+code % 60) * 100), w52_hgpr: "20000", w52_lwpr: "10000", per: "8.50", pbr: "0.80", eps: "1200", bps: "13750" } });
   services.kisInvestor = async (_env, code) => ({ output: Array.from({ length: 20 }, (_, i) => ({ stck_bsop_date: `202611${String(30 - i).padStart(2, "0")}`, frgn_ntby_qty: code })) });
   const env = { KIS_APP_KEY: `browser-screen-${name}`, KIS_APP_SECRET: "fixture-secret" };
   const stocks = Array.from({ length: quick ? 80 : 120 }, (_, i) => ({ code: String((i < 60 || quick ? 100000 : 199940) + i), name: `옥석 테스트${i}`, market: i < 60 || quick ? "KOSPI" : "KOSDAQ", marketCap: (1000 - i) * 1e8, fundamentals: { period: "20260930", operatingIncome: 100, revenue: 1000, roe: 12 }, risk: {} }));
   const discoveryIndex = { ok: true, stocks, total: stocks.length, counts: { KOSPI: quick ? 80 : 60, KOSDAQ: quick ? 0 : 60 }, sources: { KOSPI: { lastModified: "Mon, 07 Dec 2026 09:55:03 GMT" }, KOSDAQ: { lastModified: "Mon, 07 Dec 2026 09:55:03 GMT" } }, generatedAt: "2026-12-07T10:00:00Z" };
   if (precomputed) {
-    for (const [i, stock] of stocks.entries()) stock.financials = { financialAt: new Date().toISOString(), financialSource: "NAVER", financialUrl: `https://m.stock.naver.com/domestic/stock/${stock.code}/finance/quarter`, financialUnit: "억원", ratio: { period: "202606", reserveRatio: 2000, debtRatio: i === 79 ? null : 100, roe: i % 2 ? 6 : 15 }, quarters: standaloneQuarters(cumulativeIncome(), 12).map(q => ({ ...q, netIncome: q.operatingIncome * .8 })) };
+    for (const [i, stock] of stocks.entries()) stock.financials = { financialAt: new Date().toISOString(), financialSource: "NAVER", financialUrl: `https://m.stock.naver.com/domestic/stock/${stock.code}/finance/quarter`, financialUnit: "억원", annual: { period: "202512", operatingIncome: 100, netIncome: 80 }, annualAt: new Date().toISOString(), annualSource: "NAVER", ratio: { period: "202606", reserveRatio: 2000, debtRatio: i === 79 ? null : 100, roe: i % 2 ? 6 : 15 }, quarters: standaloneQuarters(cumulativeIncome(), 12).map(q => ({ ...q, netIncome: q.operatingIncome * .8 })) };
     services.financialSnapshot = { records: Object.fromEntries(stocks.map(s => [s.code, s.financials])) };
     discoveryIndex.financials = { generatedAt: new Date().toISOString(), available: stocks.length, source: "NAVER 확정 분기" };
     services.kisFinancialRatio = services.kisIncomeStatement = async () => { throw new Error("Precomputed financials must prevent these requests"); };
@@ -32,6 +35,7 @@ async function setup(page, name, delay = 0, advanced = true, quick = false, prec
   await page.goto("/#radar"); await page.locator("#radarOpenScreener").click();
   if (advanced) await page.locator("#screenAdvanced > summary").click();
   await expect(page.locator("#screenRun")).toBeEnabled();
+  if (!precomputed) await page.locator("#discover-profitability").selectOption("quarter");
   return { errors, requests, services, discoveryIndex };
 }
 
@@ -57,6 +61,7 @@ test("one click compares base candidates before enriching 60, with more results 
   await page.screenshot({ path: "test-results/discovery-mobile.png", fullPage: false });
   await page.reload(); await page.locator("#radarOpenScreener").click();
   await expect(page.locator("#discoverRun")).toBeEnabled();
+  await page.locator("#discover-profitability").selectOption("quarter");
   await expect(page.locator("#discoverPages")).toContainText("80기업");
   await page.locator("#discoverRun").click(); await expect(page.locator("#discoverMessage")).toContainText("저장된 자료");
   expect(requests.filter(url => url.endsWith("/enrich"))).toHaveLength(40);
@@ -115,6 +120,45 @@ test("precomputed financials load immediately; fast filters exclude unknowns wit
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
   await page.screenshot({ path: "test-results/discovery-fast-filters-mobile.png", fullPage: false });
   expect(errors).toEqual([]);
+});
+
+test("loss-making Zaram stays out of default results; explicit turnaround view shows losses prices and valuation correctly", async ({ page }) => {
+  const context = await setup(page, "zaram-regression", 0, false, true, true);
+  const now = new Date();
+  const financial = { ...parsePublicFinancials(zaramQuarter, "389020", now), annual: parsePublicAnnuals(zaramAnnual, "389020", now), annualAt: now.toISOString(), annualSource: "NAVER" };
+  const healthy = context.discoveryIndex.stocks[0];
+  context.discoveryIndex.stocks = [healthy, { code: "389020", name: "자람테크놀로지", market: "KOSDAQ", financials: financial, risk: {} }];
+  context.discoveryIndex.total = 2;
+  context.services.financialSnapshot.records["389020"] = financial;
+  context.services.kisCurrentPrice = async (_env, code) => ({ output: code === "389020" ? { stck_prpr: "11190", w52_lwpr: "8600", w52_hgpr: "64900", per: "0", pbr: "1.28", eps: "-333", bps: "8737" }
+    : { stck_prpr: "10400", w52_lwpr: "10000", w52_hgpr: "20000", per: "8.5", pbr: ".8", eps: "1200", bps: "13000" } });
+  await page.reload(); await page.locator("#radarOpenScreener").click();
+  await expect(page.locator("#discoverPages")).toContainText("1기업");
+  await expect(page.locator("#discover-profitability")).toHaveValue("sound");
+  await expect(page.locator("#discoverRows")).not.toContainText("자람테크놀로지");
+  await page.locator("#discover-profitability").selectOption("quarter");
+  await expect(page.locator("#discoverPages")).toContainText("2기업");
+  const row = page.locator("#discoverRows > tr").filter({ hasText: "자람테크놀로지" });
+  await expect(row).toContainText("적자 이력 · 전환 확인"); await expect(row).toContainText("-71"); await expect(row).toContainText("-38");
+  expect(context.requests.filter(r => r.endsWith("/enrich"))).toHaveLength(0);
+  await page.locator("#discoverRun").click(); await expect(page.locator("#discoverRun")).toBeEnabled();
+  await expect(row.locator(".r-price-range")).toContainText("8,600");
+  await expect(row.locator(".r-price-current")).toHaveText("현재가11,190");
+  await expect(row.locator(".r-price-range")).toContainText("64,900");
+  await expect(row).toContainText("최저가 대비 +30.12%");
+  await expect(row).toContainText("적자 · PER 해석 제외"); await expect(row).toContainText("1.28배");
+  await expect(row).not.toContainText("핵심 조건 확인");
+  const good = page.locator("#discoverRows > tr").filter({ hasText: healthy.name });
+  await expect(good.locator(".r-price-emphasis")).toHaveCount(2);
+  await expect(good.locator(".r-value-low")).toHaveCount(2);
+  await page.locator("#discover-per").selectOption("10");
+  await expect(page.locator("#discoverRows")).not.toContainText("자람테크놀로지");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await page.screenshot({ path: "test-results/screener-valuation-mobile.png", fullPage: false });
+  await page.reload(); await page.locator("#radarOpenScreener").click();
+  await expect(page.locator("#discoverRows")).not.toContainText("자람테크놀로지");
+  expect(context.errors).toEqual([]);
 });
 
 test("blocked market sources still show the official directory with a visible snapshot date", async ({ page }) => {

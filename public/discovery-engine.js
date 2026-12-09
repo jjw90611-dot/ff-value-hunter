@@ -1,4 +1,4 @@
-import { growthCheck, financialGate, DEFAULT_SCREEN, shiftPeriod } from "./screener-engine.js";
+import { growthCheck, financialGate, DEFAULT_SCREEN, shiftPeriod, profitEvidence, priceEvidence, valuationEvidence } from "./screener-engine.js";
 
 const finite = Number.isFinite;
 const clamp = (value, low = 0, high = 1) => Math.min(high, Math.max(low, value));
@@ -16,6 +16,11 @@ export function discoveryRecord(stock, saved = {}, now = Date.now()) {
   const oldestPeriod = shiftPeriod(new Date(now).toISOString().slice(0, 7).replace("-", ""), -9);
   if (publicRatio && (now - Date.parse(result.ratioAt || result.financialAt) >= 7 * 86400000 || !(result.ratio?.period >= oldestPeriod))) result.ratio = null;
   if (publicQuarters && (now - Date.parse(result.quartersAt || result.financialAt) >= 7 * 86400000 || !(result.quarters?.at(-1)?.period >= oldestPeriod))) { result.quarters = []; result.quartersLoaded = false; }
+  if (base.annual && (!saved.annual || base.annual.period > saved.annual.period || (base.annual.period === saved.annual.period && Date.parse(base.annualAt) >= Date.parse(saved.annualAt || 0)))) {
+    result.annual = base.annual; result.annualAt = base.annualAt; result.annualSource = "NAVER";
+  }
+  if (base.valuation && (!saved.valuation || base.valuation.period > saved.valuation.period || (base.valuation.period === saved.valuation.period && Date.parse(base.financialAt) >= Date.parse(saved.financialAt || 0)))) result.valuation = base.valuation;
+  if (result.annualSource === "NAVER" && now - Date.parse(result.annualAt || result.financialAt) >= 7 * 86400000) result.annual = null;
   return result;
 }
 
@@ -23,7 +28,7 @@ export function needsDiscoveryFetch(record, now = Date.now()) {
   if (!record) return true;
   if (now - Date.parse(record.discoveryAttemptAt) < 60000 && record.errors?.length) return false;
   const finance = finite(record.ratio?.debtRatio) && finite(record.ratio?.reserveRatio) && growthCheck(record.quarters, "qoq", 2).complete;
-  return !finance || !finite(record.position52) || !finite(record.foreign5)
+  return !finance || !finite(record.position52) || !finite(record.foreign5) || !record.quoteValuation
     || now - Date.parse(record.quoteAt || 0) > 300000 || now - Date.parse(record.foreignAt || 0) > 300000;
 }
 
@@ -32,6 +37,11 @@ export function discoveryRank(stock, record = {}) {
   const latest = record.quarters?.at(-1), op = latest ? latest.operatingIncome : base.operatingIncome;
   const roe = record.ratio?.roe ?? base.roe;
   const reasons = [], missing = [], risks = [];
+  const profit = profitEvidence(record), price = priceEvidence(record), valuation = valuationEvidence(record);
+  if (profit.quarter?.netIncome < 0) risks.push("최근 분기 순적자");
+  if (profit.ttm.operatingIncome < 0 || profit.ttm.netIncome < 0) risks.push("최근 4분기 적자");
+  if (profit.annual?.operatingIncome < 0 || profit.annual?.netIncome < 0) risks.push("최근 확정 연간 적자");
+  if (!profit.complete) missing.push("연간·최근 4분기 손익");
   const excluded = Boolean(risk.suspended || risk.liquidation || risk.managed || risk.spac || risk.preferred || record.ratio?.debtRatio < 0);
   if (excluded) risks.push("거래정지·관리·정리매매·스팩·우선주 또는 음수 부채비율");
   const parts = { growth: null, stability: null, price: null, foreign: null, profit: null };
@@ -47,17 +57,19 @@ export function discoveryRank(stock, record = {}) {
   if (finite(reserve)) { stabilityCoverage += 8; stability += 8 * clamp(reserve / 1000); if (reserve >= 1000) reasons.push("유보율 1,000% 이상"); } else missing.push("유보율");
   if (finite(roe)) { stabilityCoverage += 5; stability += 5 * clamp(roe / 15); if (roe >= 8) reasons.push("ROE 8% 이상"); }
   if (stabilityCoverage) { parts.stability = stability; score += stability; coverage += stabilityCoverage; }
-  if (finite(record.position52)) { parts.price = 25 * clamp(1 - record.position52 / 100); score += parts.price; coverage += 25; if (record.position52 <= 30) reasons.push("52주 저가권"); if (record.position52 >= 70) risks.push("52주 고가권"); } else missing.push("52주 가격 위치");
+  if (finite(price.distanceLow)) { parts.price = 25 * clamp(1 - price.distanceLow / 100); score += parts.price; coverage += 25; if (price.distanceLow <= 30) reasons.push("52주 최저가 대비 30% 이내"); if (price.nearHigh) risks.push("52주 최고가 근접"); } else missing.push("52주 최저가 대비 상승률");
   if (finite(record.foreign5)) { parts.foreign = record.foreign5 > 0 ? 8 : 0; score += parts.foreign; coverage += 8; if (record.foreign5 > 0) reasons.push("외국인 5일 순매수"); if (record.foreign5 < 0) risks.push("외국인 5일 순매도"); }
   if (finite(record.foreign20)) { parts.foreign = (parts.foreign || 0) + (record.foreign20 > 0 ? 5 : 0); score += record.foreign20 > 0 ? 5 : 0; coverage += 5; }
   if (finite(record.foreign1)) { parts.foreign = (parts.foreign || 0) + (record.foreign1 > 0 ? 2 : 0); score += record.foreign1 > 0 ? 2 : 0; coverage += 2; }
   if (!finite(record.foreign5)) missing.push("외국인 수급");
-  if (finite(op)) { parts.profit = op > 0 ? 5 : 0; score += parts.profit; coverage += 5; if (op > 0) reasons.push(latest ? "최근 분기 영업흑자" : "마스터 기준 영업흑자"); else risks.push("영업적자"); }
-  const financialQualified = !excluded && q2.pass === true && financialGate(record.ratio, DEFAULT_SCREEN) === true && op > 0;
+  if (profit.complete) { parts.profit = profit.pass ? 5 : 0; score += parts.profit; coverage += 5; if (profit.pass) reasons.push("분기·최근 4분기·연간 모두 흑자"); }
+  else if (finite(op) && op > 0) reasons.push(latest ? "최근 분기 영업흑자 · 추가 손익 확인" : "마스터 기준 영업흑자 · 개별 손익 미확인");
+  const financialQualified = !excluded && q2.pass === true && financialGate(record.ratio, DEFAULT_SCREEN) === true && profit.pass === true;
   const verified = financialQualified && finite(record.position52) && finite(record.foreign5);
   return { score: Math.round(score * 10) / 10, coverage, parts, reasons, missing, risks, excluded, verified,
     candidate: !excluded && op > 0,
-    label: excluded ? "제외 사유" : verified ? "핵심 조건 확인" : financialQualified ? "재무 조건 확인 · 시세 대기" : coverage >= 60 ? "추가 검토" : "기초 후보 · 정밀 미확인", growth: q3.pass ? 3 : q2.pass ? 2 : 0, roe,
+    label: excluded ? "제외 사유" : profit.pass === false ? "적자 이력 · 전환 확인" : verified ? "핵심 조건 확인" : financialQualified ? "재무 조건 확인 · 시세 대기" : coverage >= 60 ? "추가 검토" : "기초 후보 · 정밀 미확인", growth: q3.pass ? 3 : q2.pass ? 2 : 0, roe,
+    profit, price, valuation,
     financialQualified, operatingIncome: op, netIncome: latest ? latest.netIncome : base.netIncome,
     operatingMargin: op !== null && finite(op) && (latest ? latest.revenue : base.revenue) > 0 ? op / (latest ? latest.revenue : base.revenue) * 100 : null,
   };
@@ -67,22 +79,25 @@ export function rankedDiscovery(stocks, records = new Map(), search = "", filter
   const term = search.trim().toLowerCase();
   const rows = stocks.map(stock => { const record = discoveryRecord(stock, records.get(stock.code)); return { ...stock, ...record, discovery: discoveryRank(stock, record) }; })
     .filter(row => row.discovery.candidate && (!term || `${row.name} ${row.code}`.toLowerCase().includes(term)) && matchesDiscovery(row, filters));
-  const metric = row => filters.sort === "low" ? (finite(row.position52) ? -row.position52 : null) : filters.sort === "foreign" ? row.foreign5 : filters.sort === "roe" ? row.discovery.roe
+  const metric = row => filters.sort === "low" ? (finite(row.discovery.price.distanceLow) ? -row.discovery.price.distanceLow : null) : filters.sort === "foreign" ? row.foreign5 : filters.sort === "roe" ? row.discovery.roe
+    : filters.sort === "per" ? (finite(row.discovery.valuation.per) ? -row.discovery.valuation.per : null) : filters.sort === "pbr" ? (finite(row.discovery.valuation.pbr) ? -row.discovery.valuation.pbr : null)
     : filters.sort === "reserve" ? row.ratio?.reserveRatio : filters.sort === "debt" ? (finite(row.ratio?.debtRatio) ? -row.ratio.debtRatio : null) : filters.sort === "margin" ? row.discovery.operatingMargin : row.discovery.score;
   return rows.sort((a, b) => (finite(metric(b)) ? metric(b) : -Infinity) - (finite(metric(a)) ? metric(a) : -Infinity) || b.discovery.score - a.discovery.score || b.discovery.coverage - a.discovery.coverage || Math.min(b.discovery.roe || 0, 25) - Math.min(a.discovery.roe || 0, 25) || (b.marketCap || 0) - (a.marketCap || 0) || a.code.localeCompare(b.code));
 }
 
 export const DISCOVERY_PRESETS = {
-  all: {}, quality: { growth: "2", reserve: "1000", debt: "150" }, stable: { reserve: "1000", debt: "100", roe: "8" },
-  growth: { growth: "3" }, low: { position: "30", foreign: "foreign5" },
+  all: { profitability: "sound" }, quality: { profitability: "sound", growth: "2", reserve: "1000", debt: "150" }, stable: { profitability: "sound", reserve: "1000", debt: "100", roe: "8" },
+  growth: { profitability: "sound", growth: "3" }, low: { profitability: "sound", lowRise: "30", foreign: "foreign5" },
 };
 
 export function matchesDiscovery(row, f = {}) {
   const minimum = (setting, value) => !setting || (finite(value) && value >= Number(setting));
   const maximum = (setting, value) => !setting || (finite(value) && value <= Number(setting));
   return (!f.market || f.market === row.market) && minimum(f.roe, row.discovery.roe) && minimum(f.margin, row.discovery.operatingMargin)
-    && minimum(f.reserve, row.ratio?.reserveRatio) && maximum(f.debt, row.ratio?.debtRatio) && maximum(f.position, row.position52)
+    && minimum(f.reserve, row.ratio?.reserveRatio) && maximum(f.debt, row.ratio?.debtRatio) && maximum(f.lowRise, row.discovery.price.distanceLow)
     && minimum(f.cap, finite(row.marketCap) ? row.marketCap / 1e8 : null) && minimum(f.coverage, row.discovery.coverage)
     && (!f.growth || row.discovery.growth >= Number(f.growth)) && (!f.foreign || (finite(row[f.foreign]) && row[f.foreign] > 0))
+    && (f.profitability !== "sound" || row.discovery.profit.pass === true)
+    && maximum(f.per, row.discovery.valuation.per) && maximum(f.pbr, row.discovery.valuation.pbr)
     && (!f.netProfit || (finite(row.discovery.netIncome) && row.discovery.netIncome > 0));
 }

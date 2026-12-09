@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { parsePublicFinancials, usableFinancials } from "../src/public-financials.js";
+import { parsePublicFinancials, parsePublicAnnuals, usableFinancials } from "../src/public-financials.js";
 import { discoveryRecord, discoveryRank, rankedDiscovery, needsDiscoveryFetch, DISCOVERY_PRESETS } from "../public/discovery-engine.js";
 import { growthCheck } from "../public/screener-engine.js";
 import { handleScreener } from "../src/screener.js";
@@ -9,7 +9,8 @@ import { screenerServices } from "./screener-fixtures.js";
 
 const raw = JSON.parse(await readFile(new URL("./data/naver-quarter-005930-20261209.json", import.meta.url), "utf8"));
 const captured = new Date("2026-12-09T11:00:00Z");
-const financial = () => parsePublicFinancials(raw, "005930", captured);
+const annualRaw = JSON.parse(await readFile(new URL("./data/naver-annual-005930-20261209.json", import.meta.url), "utf8"));
+const financial = () => ({ ...parsePublicFinancials(raw, "005930", captured), annual: parsePublicAnnuals(annualRaw, "005930", captured), annualAt: captured.toISOString(), annualSource: "NAVER" });
 const stock = (finance = financial()) => ({ code: "005930", name: "삼성전자", market: "KOSPI", marketCap: 10000e8, fundamentals: { operatingIncome: 1 }, financials: finance });
 
 test("captured public financial table excludes forecasts and preserves standalone quarters and dated ratios", () => {
@@ -40,12 +41,12 @@ test("all financial filters operate on the precomputed table without live record
   assert.equal(rows[0].discovery.verified, false);
   assert.equal(rankedDiscovery(stocks, new Map(), "", { market: "KOSDAQ" }).length, 0);
   assert.equal(rankedDiscovery(stocks, new Map(), "", { margin: "20", roe: "15", cap: "1000", netProfit: true }).length, 2);
-  assert.equal(rankedDiscovery(stocks, new Map(), "", { position: "30", foreign: "foreign5" }).length, 0);
+  assert.equal(rankedDiscovery(stocks, new Map(), "", { lowRise: "30", foreign: "foreign5" }).length, 0);
 });
 
 test("failed old scans cannot hide precomputed financials or mark missing stages complete for six hours", t => {
   t.mock.method(Date, "now", () => +captured);
-  const saved = { ratio: null, quarters: [], discoveryAt: captured.toISOString(), price: 11000, position52: 10, foreign5: 100, quoteAt: captured.toISOString(), foreignAt: captured.toISOString() };
+  const saved = { ratio: null, quarters: [], discoveryAt: captured.toISOString(), price: 11000, low52: 10000, high52: 20000, quoteValuation: {}, position52: 10, foreign5: 100, quoteAt: captured.toISOString(), foreignAt: captured.toISOString() };
   assert.equal(needsDiscoveryFetch(saved, +captured), true);
   const merged = discoveryRecord(stock(), saved);
   assert.equal(merged.code, "005930"); assert.equal(merged.ratio.debtRatio, 28.94); assert.equal(merged.quarters.length, 5);
@@ -78,7 +79,7 @@ test("narrowing losses is not a profitable candidate and an actual new 52-week l
   t.mock.method(Date, "now", () => +captured);
   const loss = financial(); loss.quarters.forEach((q, i) => q.operatingIncome = -100 + i * 10);
   assert.equal(discoveryRank(stock(loss), loss).candidate, false);
-  const records = new Map([["005930", { price: 9000, position52: -2, foreign5: 100 }]]);
+  const records = new Map([["005930", { price: 9000, low52: 10000, high52: 20000, position52: -2, foreign5: 100 }]]);
   assert.equal(rankedDiscovery([stock()], records, "", DISCOVERY_PRESETS.low).length, 1);
   const missingProfit = financial(); missingProfit.quarters.at(-1).operatingIncome = null;
   assert.equal(discoveryRank(stock(missingProfit), missingProfit).candidate, false);

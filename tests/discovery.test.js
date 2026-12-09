@@ -9,7 +9,7 @@ import { parseMasterText } from "../src/stock-master.js";
 import { readFile } from "node:fs/promises";
 
 const stock = { code: "005930", name: "테스트", market: "KOSPI", fundamentals: { period: "20260930", operatingIncome: 100, revenue: 1000, roe: 15 }, risk: {} };
-const complete = () => ({ ratio: { period: "202606", reserveRatio: 1500, debtRatio: 50, roe: 15 }, quarters: standaloneQuarters(cumulativeIncome(), 12), price: 11000, position52: 10, foreign1: 10, foreign5: 100, foreign20: 400 });
+const complete = () => ({ ratio: { period: "202606", reserveRatio: 1500, debtRatio: 50, roe: 15 }, quarters: standaloneQuarters(cumulativeIncome(), 12).map(q => ({ ...q, netIncome: q.operatingIncome * .8 })), annual: { period: "202512", operatingIncome: 100, netIncome: 80 }, price: 11000, low52: 10000, high52: 20000, position52: 10, foreign1: 10, foreign5: 100, foreign20: 400 });
 const request = (path, codes = ["005930"], extra = {}) => new Request(`https://test.invalid/api/screener${path}`, path === "/discovery" ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ codes, ...extra }) });
 const env = name => ({ KIS_APP_KEY: `discovery-${name}`, KIS_APP_SECRET: "fixture-discovery-secret" });
 
@@ -31,7 +31,7 @@ test("real official fundamentals are available without per-stock API requests or
 });
 test("base profit and ROE are preliminary evidence, never proof of growth or low debt", () => {
   const result = discoveryRank(stock);
-  assert.equal(result.score, 10); assert.equal(result.coverage, 10); assert.equal(result.parts.growth, null);
+  assert.equal(result.score, 5); assert.equal(result.coverage, 5); assert.equal(result.parts.growth, null);
   assert.equal(result.candidate, true); assert.equal(result.verified, false);
   assert.ok(result.missing.includes("부채비율"));
 });

@@ -1,0 +1,241 @@
+{
+  "itemCode": "005930",
+  "financePeriodType": "annual",
+  "financeInfo": {
+    "itemCode": "005930",
+    "trTitleList": [
+      {
+        "isConsensus": "N",
+        "title": "2023.12.",
+        "key": "202312"
+      },
+      {
+        "isConsensus": "N",
+        "title": "2024.12.",
+        "key": "202412"
+      },
+      {
+        "isConsensus": "N",
+        "title": "2025.12.",
+        "key": "202512"
+      },
+      {
+        "isConsensus": "Y",
+        "title": "2026.12.",
+        "key": "202612"
+      }
+    ],
+    "rowList": [
+      {
+        "title": "매출액",
+        "columns": {
+          "202312": {
+            "value": "2,589,355",
+            "cx": null
+          },
+          "202412": {
+            "value": "3,008,709",
+            "cx": null
+          },
+          "202512": {
+            "value": "3,336,059",
+            "cx": null
+          },
+          "202612": {
+            "value": "7,208,007",
+            "cx": null
+          }
+        }
+      },
+      {
+        "title": "영업이익",
+        "columns": {
+          "202312": {
+            "value": "65,670",
+            "cx": null
+          },
+          "202412": {
+            "value": "327,260",
+            "cx": null
+          },
+          "202512": {
+            "value": "436,011",
+            "cx": null
+          },
+          "202612": {
+            "value": "3,829,446",
+            "cx": null
+          }
+        }
+      },
+      {
+        "title": "당기순이익",
+        "columns": {
+          "202312": {
+            "value": "154,871",
+            "cx": null
+          },
+          "202412": {
+            "value": "344,514",
+            "cx": null
+          },
+          "202512": {
+            "value": "452,068",
+            "cx": null
+          },
+          "202612": {
+            "value": "3,066,586",
+            "cx": null
+          }
+        }
+      },
+      {
+        "title": "ROE",
+        "columns": {
+          "202312": {
+            "value": "4.15",
+            "cx": null
+          },
+          "202412": {
+            "value": "9.03",
+            "cx": null
+          },
+          "202512": {
+            "value": "10.85",
+            "cx": null
+          },
+          "202612": {
+            "value": "53.73",
+            "cx": null
+          }
+        }
+      },
+      {
+        "title": "부채비율",
+        "columns": {
+          "202312": {
+            "value": "25.36",
+            "cx": null
+          },
+          "202412": {
+            "value": "27.93",
+            "cx": null
+          },
+          "202512": {
+            "value": "29.94",
+            "cx": null
+          },
+          "202612": {
+            "value": "-",
+            "cx": null
+          }
+        }
+      },
+      {
+        "title": "유보율",
+        "columns": {
+          "202312": {
+            "value": "39,114.28",
+            "cx": null
+          },
+          "202412": {
+            "value": "41,772.84",
+            "cx": null
+          },
+          "202512": {
+            "value": "45,296.17",
+            "cx": null
+          },
+          "202612": {
+            "value": "-",
+            "cx": null
+          }
+        }
+      },
+      {
+        "title": "EPS",
+        "columns": {
+          "202312": {
+            "value": "2,131",
+            "cx": null
+          },
+          "202412": {
+            "value": "4,950",
+            "cx": null
+          },
+          "202512": {
+            "value": "6,564",
+            "cx": null
+          },
+          "202612": {
+            "value": "45,460",
+            "cx": null
+          }
+        }
+      },
+      {
+        "title": "PER",
+        "columns": {
+          "202312": {
+            "value": "36.84",
+            "cx": null
+          },
+          "202412": {
+            "value": "10.75",
+            "cx": null
+          },
+          "202512": {
+            "value": "18.27",
+            "cx": null
+          },
+          "202612": {
+            "value": "4.11",
+            "cx": null
+          }
+        }
+      },
+      {
+        "title": "BPS",
+        "columns": {
+          "202312": {
+            "value": "52,002",
+            "cx": null
+          },
+          "202412": {
+            "value": "57,981",
+            "cx": null
+          },
+          "202512": {
+            "value": "63,997",
+            "cx": null
+          },
+          "202612": {
+            "value": "108,185",
+            "cx": null
+          }
+        }
+      },
+      {
+        "title": "PBR",
+        "columns": {
+          "202312": {
+            "value": "1.51",
+            "cx": null
+          },
+          "202412": {
+            "value": "0.92",
+            "cx": null
+          },
+          "202512": {
+            "value": "1.87",
+            "cx": null
+          },
+          "202612": {
+            "value": "1.73",
+            "cx": null
+          }
+        }
+      }
+    ]
+  }
+}

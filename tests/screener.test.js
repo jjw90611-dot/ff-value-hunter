@@ -38,7 +38,7 @@ test("debt 150 is inclusive; negative, unknown and insufficient reserve cannot p
 test("52-week range does not substitute 250-day or annual ranges; missing values sort last", () => {
   assert.equal(priceRange({ stck_prpr: "11000", w52_hgpr: "20000", w52_lwpr: "10000" }).position52, 10);
   assert.equal(priceRange({ stck_prpr: "11000", d250_hgpr: "20000", d250_lwpr: "10000" }).position52, null);
-  const rows = [{ code: "a", position52: null, foreign5: null }, { code: "b", position52: 20, foreign5: 300 }, { code: "c", position52: 10, foreign5: 100 }];
+  const rows = [{ code: "a", price: null, low52: null, foreign5: null }, { code: "b", price: 12000, low52: 10000, foreign5: 300 }, { code: "c", price: 11000, low52: 10000, foreign5: 100 }];
   assert.deepEqual(sortScreenRows(rows).map(r => r.code), ["c", "b", "a"]);
   assert.deepEqual(sortScreenRows(rows, "foreign").map(r => r.code), ["b", "c", "a"]);
 });
