@@ -4,6 +4,8 @@ import { handleScreener } from "./screener.js";
 import { createKisScheduler } from "./kis-scheduler.js";
 import financialSnapshot from "./data/market-financials.json" with { type: "json" };
 import { fetchPublicFinancials } from "./public-financials.js";
+import quoteSnapshot from "./data/market-quotes.json" with { type: "json" };
+import { fetchPublicQuote } from "./public-quotes.js";
 
 const KIS_BASE = "https://openapi.koreainvestment.com:9443";
 const DART_BASE = "https://opendart.fss.or.kr/api";
@@ -57,6 +59,8 @@ export default {
           kisFinancialRatio, kisIncomeStatement, kisCurrentPrice, kisInvestor, kisSearchStockInfo,
           financialSnapshot: env.SCREENER_FINANCE_MODE === "live-kis" ? null : financialSnapshot,
           publicFinancials: env.SCREENER_FINANCE_MODE === "live-kis" ? null : fetchPublicFinancials,
+          quoteSnapshot: env.SCREENER_FINANCE_MODE === "live-kis" ? null : quoteSnapshot,
+          publicQuote: env.SCREENER_FINANCE_MODE === "live-kis" ? null : fetchPublicQuote,
         });
       }
 

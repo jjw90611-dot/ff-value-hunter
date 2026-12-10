@@ -3,6 +3,7 @@ import { csvText } from "./radar-engine.js";
 import { initDiscovery } from "./discovery.js";
 import { priceCell, valuationCell } from "./stock-presentation.js";
 import { initTableNavigation } from "./table-navigation.js";
+import { mergeMarketRecord } from "./market-data.js";
 
 export function initScreener({ root, api, onCompany, onWatch, isWatched, canStart }) {
   const $ = id => root.querySelector(`#${id}`);
@@ -91,7 +92,7 @@ export function initScreener({ root, api, onCompany, onWatch, isWatched, canStar
     const page = found.slice(state.page * 100, (state.page + 1) * 100), foreign = $("screenForeign").value;
     $("screenRows").innerHTML = page.map(row => {
       const growth = growthCheck(row.quarters, state.filters.growthMode, state.filters.consecutive);
-      let text = `<tr><td><button class="r-star ${isWatched(row.code) ? "active" : ""}" data-screen-watch="${row.code}" aria-label="${escape(row.name)} 관심 종목 ${isWatched(row.code) ? "해제" : "추가"}">${isWatched(row.code) ? "★" : "☆"}</button></td><td><button class="r-stock-name" data-screen-expand="${row.code}">${escape(row.name)}</button><small>${row.code} · ${row.market}</small></td><td>${priceCell(row)}</td><td>${valuationCell(row)}</td><td><b class="r-ok">${growth.streak}회 이상</b><small>${state.filters.growthMode.toUpperCase()} · ${date(growth.latestPeriod)}</small></td><td>${fmt(row.ratio.reserveRatio, 1)}%</td><td>${fmt(row.ratio.debtRatio, 1)}%<small>${date(row.ratio.period)}</small></td><td class="${row[foreign] > 0 ? "r-up" : row[foreign] < 0 ? "r-down" : ""}">${fmt(row[foreign])}<small>기준 ${date(row.foreignAsOf)}</small></td><td><button class="r-button r-button-quiet" data-screen-company="${row.code}">기업 검증</button></td></tr>`;
+      let text = `<tr><td><button class="r-star ${isWatched(row.code) ? "active" : ""}" data-screen-watch="${row.code}" aria-label="${escape(row.name)} 관심 종목 ${isWatched(row.code) ? "해제" : "추가"}">${isWatched(row.code) ? "★" : "☆"}</button></td><td><button class="r-stock-name" data-screen-expand="${row.code}">${escape(row.name)}</button><small>${row.code} · ${row.market}</small></td><td>${priceCell(row)}</td><td>${valuationCell(row)}</td><td><b class="r-ok">${growth.streak}회 이상</b><small>${state.filters.growthMode.toUpperCase()} · ${date(growth.latestPeriod)}</small></td><td>${fmt(row.ratio.reserveRatio, 1)}%</td><td>${fmt(row.ratio.debtRatio, 1)}%<small>${date(row.ratio.period)}</small></td><td class="${row[foreign] > 0 ? "r-up" : row[foreign] < 0 ? "r-down" : ""}">${fmt(row[foreign])}<small>${escape(row[`${foreign}Source`] || row.foreignSource || "KIS")} · ${date(row[`${foreign}AsOf`] || row.foreignAsOf)}</small></td><td><button class="r-button r-button-quiet" data-screen-company="${row.code}">기업 검증</button></td></tr>`;
       if (state.expanded === row.code) text += `<tr><td colspan="9"><div class="r-screen-evidence"><b>${escape(row.name)} · ${row.financialSource === "NAVER" ? "NAVER 확정 개별 분기 · 금액 단위 억원" : `누적 손익을 개별 분기로 환산 · ${row.fiscalMonth}월 결산`}</b><table class="r-table"><thead><tr><th>분기 결산월</th><th>개별 매출액</th><th>개별 영업이익</th></tr></thead><tbody>${row.quarters.slice(-8).reverse().map(q => `<tr><td>${date(q.period)}</td><td>${fmt(q.revenue, 2)}</td><td>${fmt(q.operatingIncome, 2)}</td></tr>`).join("")}</tbody></table><p class="r-footnote">${row.financialSource === "NAVER" ? "NAVER 공개 분기 재무" : "금액 단위는 KIS 손익 원자료 기준"}. ${escape((row.errors || []).join(" · "))}</p></div></td></tr>`;
       return text;
     }).join("") || `<tr><td colspan="9" class="r-table-empty">${scanned.length && !financials && incomplete ? "재무자료 조회 실패·부족으로 조건을 판단할 수 없습니다. 아래 오류를 확인한 뒤 다시 조회하세요." : "아직 확인된 조건 충족 기업이 없습니다. 전체 조건검색을 시작하거나 조건과 실적 기준을 확인하세요."}</td></tr>`;
@@ -177,7 +178,19 @@ export function initScreener({ root, api, onCompany, onWatch, isWatched, canStar
   });
   for (const id of ["screenSearch", "screenSort", "screenForeign"]) $(id).addEventListener(id === "screenSearch" ? "input" : "change", () => { state.page = 0; render(); });
   $("screenPrev").addEventListener("click", () => { state.page--; render(); }); $("screenNext").addEventListener("click", () => { state.page++; render(); });
-  $("screenRows").addEventListener("click", event => {
+  $("screenRows").addEventListener("click", async event => {
+    const quote = event.target.closest("[data-discover-quote]");
+    if (quote) {
+      quote.disabled = true;
+      try {
+        const result = await api("/quotes", { codes: [quote.dataset.discoverQuote] });
+        if (!result.records.length) throw new Error("시세 제공처 연결 보류 · 저장 자료를 유지합니다.");
+        for (const record of result.records) state.records.set(record.code, mergeMarketRecord(state.records.get(record.code), record));
+        await save(); render(); discovery.render();
+      } catch (error) { message(error.message, true); }
+      finally { quote.disabled = false; }
+      return;
+    }
     const star = event.target.closest("[data-screen-watch]"); if (star) { onWatch(star.dataset.screenWatch); render(); return; }
     const expand = event.target.closest("[data-screen-expand]"); if (expand) { state.expanded = state.expanded === expand.dataset.screenExpand ? null : expand.dataset.screenExpand; render(); return; }
     const company = event.target.closest("[data-screen-company]"); if (company) { const stock = state.universe.stocks.find(r => r.code === company.dataset.screenCompany); if (stock) onCompany(stock); }

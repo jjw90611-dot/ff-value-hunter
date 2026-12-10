@@ -8,7 +8,7 @@ import { parsePublicFinancials, parsePublicAnnuals } from "../../src/public-fina
 import zaramQuarter from "../data/naver-quarter-389020-20261209.json" with { type: "json" };
 import zaramAnnual from "../data/naver-annual-389020-20261209.json" with { type: "json" };
 
-async function setup(page, name, delay = 0, advanced = true, quick = false, precomputed = false) {
+async function setup(page, name, delay = 0, advanced = true, quick = false, precomputed = false, market = false) {
   const errors = [], requests = [], services = screenerServices();
   page.on("pageerror", e => errors.push(e.message));
   services.loadStockUniverse = async market => Array.from({ length: 60 }, (_, i) => ({ code: String((market === "K" ? 100000 : 200000) + i), name: `${market === "K" ? "코스피" : "코스닥"} 테스트${i}`, marketCap: 1000 - i, flags: {} }));
@@ -22,6 +22,14 @@ async function setup(page, name, delay = 0, advanced = true, quick = false, prec
     services.financialSnapshot = { records: Object.fromEntries(stocks.map(s => [s.code, s.financials])) };
     discoveryIndex.financials = { generatedAt: new Date().toISOString(), available: stocks.length, source: "NAVER 확정 분기" };
     services.kisFinancialRatio = services.kisIncomeStatement = async () => { throw new Error("Precomputed financials must prevent these requests"); };
+  }
+  if (market) {
+    const old = new Date(Date.now() - 600000).toISOString();
+    for (const [i, stock] of stocks.entries()) stock.marketQuote = { code: stock.code, price: 10000 + i * 100, low52: 8000, high52: 20000, quoteAt: old, quoteAsOf: old, rangeAt: old, quoteSource: "NAVER", rangeSource: "NAVER", rangeBasis: "adjusted", quoteLoaded: true,
+      quoteValuation: { per: 5 + i / 100, pbr: .5, eps: 1000, bps: 20000, source: "NAVER" }, foreign5: i + 100, foreign1: 10, foreign20: null, foreignAsOf: "20261209", foreignAt: old, foreignSource: "NAVER", foreignLoaded: true };
+    discoveryIndex.quotes = { available: stocks.length, requested: stocks.length, generatedAt: old, source: "NAVER 공개 시세" };
+    services.quoteSnapshot = { records: Object.fromEntries(stocks.map(s => [s.code, s.marketQuote])) };
+    services.publicQuote = async code => ({ ...services.quoteSnapshot.records[code], price: services.quoteSnapshot.records[code].price + 25, quoteAt: new Date().toISOString(), quoteAsOf: new Date().toISOString(), rangeAt: new Date().toISOString() });
   }
   await page.route("**/api/radar/status", route => route.fulfill({ json: { ok: true, kis: true, ai: false, dart: false } }));
   await page.route("**/api/radar/market", route => route.fulfill({ json: { ok: true, markets: [], errors: [], fetchedAt: new Date().toISOString() } }));
@@ -230,10 +238,11 @@ test("the top scrollbar and mouse drag scroll together while headers links and w
   await expect(page.locator("#discoverRows > tr")).toHaveCount(40);
   const viewport = page.locator(".r-discovery-table"), bar = page.locator("#screenDiscovery .r-table-top-scroll");
   await expect(bar).toBeVisible();
-  await bar.evaluate(e => e.scrollIntoView({ block: "start" }));
-  const box = await viewport.boundingBox(), row = await page.locator("#discoverRows > tr").first().boundingBox();
-  await page.mouse.move(box.x + 420, row.y + 65); await page.mouse.down();
-  await page.mouse.move(box.x + 60, row.y + 65, { steps: 10 }); await page.mouse.up();
+  await bar.evaluate(e => e.scrollIntoView({ block: "start", behavior: "instant" }));
+  const box = await viewport.boundingBox(), grip = await page.locator("#discoverRows .r-price-range").first().boundingBox();
+  const startX = grip.x + grip.width * .6, startY = grip.y + grip.height / 2;
+  await page.mouse.move(startX, startY); await page.mouse.down();
+  await page.mouse.move(Math.max(box.x + 15, startX - 250), startY, { steps: 10 }); await page.mouse.up();
   await expect.poll(() => viewport.evaluate(e => e.scrollLeft)).toBeGreaterThan(100);
   await expect.poll(async () => Math.abs(await viewport.evaluate(e => e.scrollLeft) - await bar.evaluate(e => e.scrollLeft))).toBeLessThanOrEqual(1);
   await expect(viewport).not.toHaveClass(/r-table-dragging/);
@@ -261,6 +270,56 @@ test("access failures preserve saved financial filtering and identify that refre
   await page.locator("#discover-roe").selectOption("8");
   await expect(page.locator("#discoverPages")).toContainText("40기업");
   expect(errors).toEqual([]);
+});
+
+test("every page has prices immediately and refreshes automatically with percentages, without the 60-stock KIS limit", async ({ page }) => {
+  const { requests, errors } = await setup(page, "whole-market-quotes", 250, false, true, true, true);
+  const prices = () => page.locator("#discoverRows .r-price-current > span").allTextContents();
+  await expect(page.locator("#discoverPages")).toContainText("80기업");
+  expect((await prices()).every(p => p !== "—")).toBe(true);
+  await expect(page.locator("#discoverRows")).toContainText("NAVER");
+  await expect(page.locator("#discoverMarketStatus")).toContainText("40/40", { timeout: 20000 });
+  await expect(page.locator("#discoverMarketProgress")).toHaveAttribute("value", "100");
+  await expect(page.locator("#discoverMarketRetry")).toBeEnabled();
+  expect(requests.filter(r => r.endsWith("/quotes"))).toHaveLength(4);
+  await page.locator("#discoverNext").click();
+  expect((await prices()).every(p => p !== "—")).toBe(true);
+  await expect.poll(() => requests.filter(r => r.endsWith("/quotes")).length).toBe(8);
+  await expect(page.locator("#discoverMarketRetry")).toBeEnabled({ timeout: 15000 });
+  await expect(page.locator("#discoverMarketStatus")).toContainText("40/40");
+  await page.locator('[data-discover-sort="per"]').click();
+  await expect(page.locator("#discoverRows .r-price-current")).toHaveCount(40);
+  expect((await prices()).every(p => p !== "—")).toBe(true);
+  expect(requests.filter(r => r.endsWith("/enrich"))).toHaveLength(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await page.screenshot({ path: "test-results/discovery-all-prices-mobile.png", fullPage: false });
+  expect(errors).toEqual([]);
+});
+
+test("automatic quote failures keep all saved facts and offer an explicit retry instead of blank prices", async ({ page }) => {
+  const { services, requests, errors } = await setup(page, "quote-refresh-failure", 150, false, true, true, true);
+  const success = services.publicQuote; services.publicQuote = async () => { throw new Error("provider unavailable"); };
+  await expect(page.locator("#discoverMarketStatus")).toContainText("보류 40기업", { timeout: 15000 });
+  await expect(page.locator("#discoverMarketRetry")).toBeEnabled();
+  expect((await page.locator("#discoverRows .r-price-current > span").allTextContents()).every(p => p !== "—")).toBe(true);
+  await expect(page.locator("#discoverPages")).toContainText("80기업");
+  const count = requests.filter(r => r.endsWith("/quotes")).length;
+  services.publicQuote = success; await page.locator("#discoverMarketRetry").click();
+  await expect(page.locator("#discoverMarketRetry")).toBeEnabled({ timeout: 15000 });
+  await expect(page.locator("#discoverMarketStatus")).not.toContainText("보류");
+  expect(requests.filter(r => r.endsWith("/quotes"))).toHaveLength(count + 4);
+  expect(errors).toEqual([]);
+});
+
+test("selecting an unconfirmed 20-day flow filter still allows collecting that evidence", async ({ page }) => {
+  const { requests } = await setup(page, "missing-flow-condition", 0, false, true, true, true);
+  await page.locator("#discover-foreign").selectOption("foreign20");
+  await expect(page.locator("#discoverPages")).toContainText("0기업");
+  await page.locator("#discoverRun").click();
+  await expect(page.locator("#discoverRun")).toBeEnabled({ timeout: 30000 });
+  await expect(page.locator("#discoverPages")).toContainText("60기업");
+  expect(requests.filter(r => r.endsWith("/enrich"))).toHaveLength(30);
 });
 
 test("blocked market sources still show the official directory with a visible snapshot date", async ({ page }) => {

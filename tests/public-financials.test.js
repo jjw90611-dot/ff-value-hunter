@@ -84,7 +84,7 @@ test("all financial filters operate on the precomputed table without live record
 
 test("failed old scans cannot hide precomputed financials or mark missing stages complete for six hours", t => {
   t.mock.method(Date, "now", () => +captured);
-  const saved = { ratio: null, quarters: [], discoveryAt: captured.toISOString(), price: 11000, low52: 10000, high52: 20000, quoteValuation: {}, position52: 10, foreign5: 100, quoteAt: captured.toISOString(), foreignAt: captured.toISOString() };
+  const saved = { ratio: null, quarters: [], discoveryAt: captured.toISOString(), price: 11000, low52: 10000, high52: 20000, quoteValuation: { per: 8, pbr: 1 }, position52: 10, foreign5: 100, quoteAt: captured.toISOString(), foreignAt: captured.toISOString() };
   assert.equal(needsDiscoveryFetch(saved, +captured), true);
   const merged = discoveryRecord(stock(), saved);
   assert.equal(merged.code, "005930"); assert.equal(merged.ratio.debtRatio, 28.94); assert.equal(merged.quarters.length, 5);

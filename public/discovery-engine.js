@@ -1,10 +1,11 @@
 import { growthCheck, annualGrowthCheck, financialGate, DEFAULT_SCREEN, shiftPeriod, profitEvidence, priceEvidence, valuationEvidence } from "./screener-engine.js";
+import { mergeMarketRecord, usableMarketQuote, validPrice, validRange } from "./market-data.js";
 
 const finite = Number.isFinite;
 const clamp = (value, low = 0, high = 1) => Math.min(high, Math.max(low, value));
 
 export function discoveryRecord(stock, saved = {}, now = Date.now()) {
-  const base = stock.financials || {}, result = { ...base, ...saved, code: stock.code };
+  const base = stock.financials || {}, result = mergeMarketRecord(usableMarketQuote(stock.marketQuote, now) ? stock.marketQuote : {}, { ...base, ...saved, code: stock.code });
   if (base.ratio && (!saved.ratio || base.ratio.period > saved.ratio.period || (base.ratio.period === saved.ratio.period && Date.parse(base.financialAt) > Date.parse(saved.ratioAt || 0)))) { result.ratio = base.ratio; result.ratioAt = base.financialAt; result.ratioSource = "NAVER"; }
   if (base.quarters?.length && (!saved.quarters?.length || base.quarters.at(-1).period > saved.quarters.at(-1).period || (base.quarters.at(-1).period === saved.quarters.at(-1).period && Date.parse(base.financialAt) > Date.parse(saved.quartersAt || 0)))) {
     result.quarters = base.quarters; result.quartersLoaded = true; result.quartersAt = base.financialAt;
@@ -29,7 +30,7 @@ export function needsDiscoveryFetch(record, now = Date.now()) {
   if (!record) return true;
   if (now - Date.parse(record.discoveryAttemptAt) < 60000 && record.errors?.length) return false;
   const finance = finite(record.ratio?.debtRatio) && finite(record.ratio?.reserveRatio) && growthCheck(record.quarters, "qoq", 2).complete;
-  return !finance || !finite(record.position52) || !finite(record.foreign5) || !record.quoteValuation
+  return !finance || !validPrice(record) || !validRange(record) || !finite(record.foreign5) || !record.quoteValuation || record.quoteSource === "NAVER"
     || now - Date.parse(record.quoteAt || 0) > 300000 || now - Date.parse(record.foreignAt || 0) > 300000;
 }
 

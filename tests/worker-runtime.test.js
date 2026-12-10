@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { build } from "esbuild";
 import { cumulativeIncome } from "./screener-fixtures.js";
+import basic from "./data/naver-basic-195500-20261210.json" with { type: "json" };
+import integration from "./data/naver-integration-195500-20261210.json" with { type: "json" };
 
 test("Cloudflare runtime keeps discovery usable with broken ratios and reuses detailed evidence cache", async () => {
   const { outputFiles } = await build({ entryPoints: ["src/worker.js"], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022" });
@@ -37,5 +39,35 @@ test("Cloudflare runtime keeps discovery usable with broken ratios and reuses de
     const count = calls.length, cached = await scan(true);
     assert.equal(calls.length, count); assert.ok(cached.records.every(row => row.cacheHits >= 3));
     assert.ok(!JSON.stringify(first).includes("runtime-regression-secret"));
+  } finally { await mf.dispose(); }
+});
+
+test("the Cloudflare quote route works with only the access key, bounds concurrency and caches all ten companies", async () => {
+  const { outputFiles } = await build({ entryPoints: ["src/worker.js"], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022" });
+  let calls = 0, active = 0, peak = 0;
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    name: "public-quote-runtime", modules: true, script: outputFiles[0].text, compatibilityDate: "2026-09-08", cf: false,
+    bindings: { APP_ACCESS_KEY: "quote-runtime-access" },
+    outboundService: async request => {
+      const url = new URL(request.url); assert.equal(url.origin, "https://m.stock.naver.com");
+      assert.equal(request.headers.get("x-app-key"), null);
+      const code = url.pathname.split("/").at(-2); calls++; active++; peak = Math.max(peak, active);
+      await new Promise(resolve => setTimeout(resolve, 5)); active--;
+      const data = structuredClone(url.pathname.endsWith("basic") ? basic : integration); data.itemCode = code;
+      if (data.dealTrendInfos) data.dealTrendInfos.forEach(row => row.itemCode = code);
+      return Response.json(data);
+    },
+  }));
+  try {
+    const headers = { "x-app-key": "quote-runtime-access", "content-type": "application/json" };
+    const codes = Array.from({ length: 10 }, (_, i) => String(100000 + i));
+    const request = () => mf.dispatchFetch("https://test.invalid/api/screener/quotes", { method: "POST", headers, body: JSON.stringify({ codes }) });
+    const first = await request(); assert.equal(first.status, 200);
+    const data = await first.json(); assert.equal(data.records.length, 10); assert.equal(data.failures.length, 0);
+    assert.ok(data.records.every(row => row.price > 0 && row.low52 > 0 && row.high52 >= row.low52));
+    assert.equal(calls, 20); assert.ok(peak <= 4);
+    const cached = await (await request()).json(); assert.equal(calls, 20); assert.ok(cached.records.every(row => row.cached));
+    const index = await (await mf.dispatchFetch("https://test.invalid/api/screener/discovery", { headers })).json();
+    assert.ok(index.quotes.available > 2000); assert.ok(index.stocks.find(row => row.code === "195500").marketQuote.low52 > 0); assert.equal(calls, 20);
   } finally { await mf.dispose(); }
 });

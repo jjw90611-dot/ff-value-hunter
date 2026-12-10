@@ -89,6 +89,7 @@ export function priceRange(quote = {}) {
   const price = number(quote.stck_prpr), high52 = number(quote.w52_hgpr), low52 = number(quote.w52_lwpr);
   const valid = price > 0 && low52 > 0 && high52 > low52;
   return { price, high52: high52 > 0 ? high52 : null, low52: low52 > 0 ? low52 : null,
+    quoteSource: "KIS", rangeSource: "KIS", rangeBasis: "provider",
     position52: valid ? round((price - low52) / (high52 - low52) * 100) : null,
     distanceLow: price > 0 && low52 > 0 ? round((price / low52 - 1) * 100) : null,
     quoteValuation: { per: number(quote.per), pbr: number(quote.pbr), eps: number(quote.eps), bps: number(quote.bps), source: "KIS" },
@@ -121,7 +122,7 @@ export function valuationEvidence(record = {}) {
   const perLoss = (Number.isFinite(data.per) && data.per < 0) || (Boolean(record.quoteValuation) && Number.isFinite(data.eps) && data.eps < 0);
   const capitalLoss = (Number.isFinite(data.bps) && data.bps <= 0) || (Number.isFinite(data.pbr) && data.pbr < 0);
   return { ...data, perLoss, capitalLoss, per: !perLoss && data.per > 0 ? data.per : null, pbr: !capitalLoss && data.pbr > 0 ? data.pbr : null,
-    at: record.quoteValuation ? record.quoteAt : data.period, source: record.quoteValuation ? "KIS" : data.source };
+    at: record.quoteValuation ? record.quoteValuationAt || record.quoteAt : data.period, source: record.quoteValuation ? data.source || "KIS" : data.source, basis: record.quoteValuation ? "quote" : "quarter" };
 }
 
 export function foreignTotals(raw, today) {

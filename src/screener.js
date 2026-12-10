@@ -3,6 +3,7 @@ import { validateScreen, standaloneQuarters, fiscalMonth, latestFinancialRatio, 
 import bundledUniverse from "./data/stock-universe.json" with { type: "json" };
 import { kisFailure, kisRows } from "./kis-errors.js";
 import { usableFinancials } from "./public-financials.js";
+import { mergeMarketRecord, usableMarketQuote, validPrice, validRange } from "../public/market-data.js";
 
 const memory = new Map(), pending = new Map();
 const PREFIX = "https://ff-value-hunter-cache.local/full-market-v1/";
@@ -98,7 +99,7 @@ async function universe(env, s) {
 }
 
 async function scanStock(env, code, filters, services, refreshPrice, options = {}) {
-  const record = { code, ratio: null, quarters: [], quartersLoaded: false, quoteLoaded: false, foreignLoaded: false, errors: [], errorDetails: [], cacheHits: 0, providerReads: 0 };
+  let record = mergeMarketRecord(usableMarketQuote(services.quoteSnapshot?.records?.[code]) ? services.quoteSnapshot.records[code] : {}, { code, ratio: null, quarters: [], quartersLoaded: false, errors: [], errorDetails: [], cacheHits: 0, providerReads: 0 });
   const read = async (name, seconds, fn, refresh = false) => {
     try {
       const result = await cache(env, `${name === "financials" ? "financials-v3" : name}:${code}`, seconds, () => { record.providerReads++; return fn(); }, refresh);
@@ -171,13 +172,20 @@ async function scanStock(env, code, filters, services, refreshPrice, options = {
     if (record.quartersLoaded) { record.quartersSource = "KIS"; record.financialSource = "KIS"; record.financialAt = income.fetchedAt; record.financialUrl = null; record.financialUnit = "KIS 원자료"; }
   }
   if (!month && !record.quartersLoaded) record.errors.push("결산월 미확인 · 개별 분기 환산 보류");
-  if (quote) { Object.assign(record, priceRange(quote.data)); record.quoteLoaded = true; record.quoteAt = quote.fetchedAt; }
+  if (quote) {
+    const parsed = priceRange(quote.data);
+    record = mergeMarketRecord(record, { ...parsed, quoteLoaded: validPrice(parsed), quoteAt: quote.fetchedAt, rangeAt: quote.fetchedAt });
+  }
+  if ((!validPrice(record) || !validRange(record)) && services.publicQuote) {
+    const fallback = await cache(env, `public-quote-v1:${code}`, 300, () => services.publicQuote(code)).catch(() => null);
+    if (fallback?.data) record = mergeMarketRecord(record, fallback.data);
+  }
   const parallelInvestor = options.relaxed && results[2].status === "fulfilled" ? results[2].value : null;
-  if (parallelInvestor) { Object.assign(record, parallelInvestor.data); record.foreignLoaded = true; record.foreignAt = parallelInvestor.fetchedAt; }
+  if (parallelInvestor) record = mergeMarketRecord(record, { ...parallelInvestor.data, foreignLoaded: Number.isFinite(parallelInvestor.data.foreign5), foreignAt: parallelInvestor.fetchedAt, foreignSource: "KIS" });
   if ((!options.relaxed && evaluateScreen(record, filters).pass !== true) || record.errorDetails.some(detail => detail.systemic)) return { ...record, screening: evaluateScreen(record, filters) };
 
   const investor = options.relaxed ? null : await read("investors", 300, async () => foreignTotals(kisRows((await services.kisInvestor(env, code)).output), today), refreshPrice);
-  if (investor) { Object.assign(record, investor.data); record.foreignLoaded = true; record.foreignAt = investor.fetchedAt; }
+  if (investor) record = mergeMarketRecord(record, { ...investor.data, foreignLoaded: Number.isFinite(investor.data.foreign5), foreignAt: investor.fetchedAt, foreignSource: "KIS" });
   return { ...record, screening: evaluateScreen(record, filters) };
 }
 
@@ -189,10 +197,29 @@ export async function handleScreener(request, env, services) {
       const financials = services.financialSnapshot;
       const stocks = bundledUniverse.stocks.map(stock => {
         const financial = financials?.records?.[stock.code];
-        return usableFinancials(financial) ? { ...stock, financials: financial } : stock;
+        const quote = services.quoteSnapshot?.records?.[stock.code];
+        return { ...stock, ...(usableFinancials(financial) ? { financials: financial } : {}), ...(usableMarketQuote(quote) ? { marketQuote: quote } : {}) };
       });
-      return json({ ok: true, ...bundledUniverse, stocks, financials: financials ? { generatedAt: financials.generatedAt, available: stocks.filter(s => s.financials).length, requested: financials.requested, source: financials.source } : null, total: stocks.length, fetchedAt: bundledUniverse.generatedAt,
+      return json({ ok: true, ...bundledUniverse, stocks, financials: financials ? { generatedAt: financials.generatedAt, available: stocks.filter(s => s.financials).length, requested: financials.requested, source: financials.source } : null, quotes: services.quoteSnapshot ? { generatedAt: services.quoteSnapshot.generatedAt, available: stocks.filter(s => validPrice(s.marketQuote) && validRange(s.marketQuote)).length, requested: services.quoteSnapshot.requested, source: services.quoteSnapshot.source } : null, total: stocks.length, fetchedAt: bundledUniverse.generatedAt,
         counts: { KOSPI: stocks.filter(stock => stock.market === "KOSPI").length, KOSDAQ: stocks.filter(stock => stock.market === "KOSDAQ").length }, note: "KIS 전체 목록 + NAVER 확정 분기 재무 사전 집계 · 시세와 수급은 KIS 갱신" });
+    }
+    if (path === "/quotes") {
+      if (request.method !== "POST") fail("POST 요청만 지원합니다.", 405);
+      if (!request.headers.get("content-type")?.startsWith("application/json")) fail("JSON 요청이 필요합니다.", 415);
+      const text = await request.text(); if (text.length > 2048) fail("요청 본문이 너무 큽니다.", 413);
+      let input; try { input = JSON.parse(text); } catch { fail("올바른 JSON 요청이 필요합니다."); }
+      if (!Array.isArray(input?.codes) || !input.codes.length || input.codes.length > 10) fail("시세 조회는 한 번에 1~10개 종목을 지정하세요.");
+      if (!services.publicQuote) fail("공개 시세 연결을 사용할 수 없습니다.", 503);
+      const codes = [...new Set(input.codes.map(services.normalizeCode))], records = [], failures = [];
+      let next = 0;
+      await Promise.all(Array.from({ length: 2 }, async () => { while (next < codes.length) {
+        const code = codes[next++];
+        try {
+          const result = await cache(env, `public-quote-v1:${code}`, 300, () => services.publicQuote(code));
+          records.push({ ...result.data, cached: result.cached });
+        } catch { failures.push({ code, message: "현재가·52주 제공처 연결 보류 · 저장 자료 유지" }); }
+      } }));
+      return json({ ok: true, records, failures });
     }
     services.requireEnv(env, ["KIS_APP_KEY", "KIS_APP_SECRET"]);
     if (path === "/universe") {

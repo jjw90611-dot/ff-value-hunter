@@ -301,3 +301,7 @@
 .r-annual-growth b { display:block; margin-top:6px; }
 .r-annual-growth b:first-child { margin-top:0; }
 .r-discovery-table td:nth-child(6) > b,.r-discovery-table td:nth-child(6) > a { display:block; }
+.r-market-refresh { margin:8px 0; color:var(--r-muted); font-size:.75rem; line-height:1.7; }
+.r-market-refresh progress { width:100%; height:7px; }
+.r-market-missing { color:var(--r-red) !important; }
+.r-quote-retry { margin-top:6px; padding:4px 8px; font-size:.75rem; }
