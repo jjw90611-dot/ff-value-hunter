@@ -117,24 +117,27 @@ const marketScreener = initScreener({
   onCompany(stock) { showTab("value"); window.dispatchEvent(new CustomEvent("radar:open-value-stock", { detail: stock })); },
 });
 function showTab(tab, updateHash = true) {
-  const radar = tab === "radar";
-  $("valuePanel").hidden = radar; $("radarPanel").hidden = !radar;
-  for (const id of ["value", "radar"]) { $(`${id}Tab`).setAttribute("aria-selected", String((id === "radar") === radar)); $(`${id}Tab`).tabIndex = ((id === "radar") === radar) ? 0 : -1; }
-  if (updateHash) history.replaceState(null, "", radar ? "#radar" : "#top");
-  if (radar && !state.initialized) { state.initialized = true; initialize().catch(error => message(error.message, true)); }
+  const active = ["value", "radar", "analyst"].includes(tab) ? tab : "value";
+  $("valuePanel").hidden = active !== "value"; $("radarPanel").hidden = active !== "radar"; $("analystPanel").hidden = active !== "analyst";
+  for (const id of ["value", "radar", "analyst"]) { $(`${id}Tab`).setAttribute("aria-selected", String(id === active)); $(`${id}Tab`).tabIndex = id === active ? 0 : -1; }
+  if (updateHash) history.replaceState(null, "", active === "radar" ? "#radar" : active === "analyst" ? "#analyst" : "#top");
+  if (active === "radar" && !state.initialized) { state.initialized = true; initialize().catch(error => message(error.message, true)); }
+  if (active === "analyst") window.dispatchEvent(new Event("ff:analyst-open"));
 }
 $("valueTab").addEventListener("click", () => showTab("value"));
 $("radarTab").addEventListener("click", () => showTab("radar"));
+$("analystTab").addEventListener("click", () => showTab("analyst"));
 document.querySelector(".workspace-tabs").addEventListener("keydown", event => {
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
-  const radar = event.key === "End" || (event.key !== "Home" && $("radarTab").getAttribute("aria-selected") !== "true");
-  showTab(radar ? "radar" : "value"); $(radar ? "radarTab" : "valueTab").focus();
+  const tabs = ["value", "radar", "analyst"], current = tabs.findIndex(id => $(`${id}Tab`).getAttribute("aria-selected") === "true");
+  const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (current + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+  showTab(tabs[next]); $(`${tabs[next]}Tab`).focus();
 });
 document.querySelectorAll('.topbar a[href^="#"], .footer-brand').forEach(link => link.addEventListener("click", () => showTab("value", false)));
-window.addEventListener("hashchange", () => showTab(location.hash === "#radar" ? "radar" : "value", false));
+window.addEventListener("hashchange", () => showTab(location.hash === "#radar" ? "radar" : location.hash === "#analyst" ? "analyst" : "value", false));
 window.addEventListener("ff:access-changed", () => { if (state.initialized) { message(""); refreshStatus(); } });
-showTab(location.hash === "#radar" ? "radar" : "value", false);
+showTab(location.hash === "#radar" ? "radar" : location.hash === "#analyst" ? "analyst" : "value", false);
 
 async function defaultMapping() {
   const res = await fetch("/radar-themes.csv", { cache: "no-cache" });
