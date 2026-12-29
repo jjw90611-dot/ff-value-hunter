@@ -51,6 +51,15 @@ accessKey.addEventListener("keydown", (event) => {
   if (event.key === "Enter") $("saveAccess").click();
 });
 
+window.addEventListener("ff:access-required", () => {
+  const drawer = document.querySelector(".access-drawer");
+  if (drawer) drawer.open = true;
+  accessMsg.textContent = "접속키를 확인하지 못했습니다. 이 사이트의 개인 접속키를 입력하고 ‘적용’을 눌러주세요. 키 값은 채팅으로 보내지 마세요.";
+  accessKey.setAttribute("aria-invalid", "true");
+  drawer?.scrollIntoView({ behavior: "smooth", block: "center" });
+  accessKey.focus({ preventScroll: true });
+});
+
 function headers() {
   const key = accessKey.value.trim() || sessionStorage.getItem("ff_access_key") || "";
   return key ? { "x-app-key": key } : {};

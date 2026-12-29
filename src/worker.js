@@ -6,6 +6,8 @@ import financialSnapshot from "./data/market-financials.json" with { type: "json
 import { fetchPublicFinancials } from "./public-financials.js";
 import quoteSnapshot from "./data/market-quotes.json" with { type: "json" };
 import { fetchPublicQuote } from "./public-quotes.js";
+import { fetchCompanyNews } from "./company-news.js";
+import { fetchResearchProfile } from "./company-research.js";
 
 const KIS_BASE = "https://openapi.koreainvestment.com:9443";
 const DART_BASE = "https://opendart.fss.or.kr/api";
@@ -68,6 +70,8 @@ export default {
         return handleRadar(request, env, {
           kisGet, kisCurrentPrice, kisDailyChart, kisInvestor, kisIncomeStatement, kisSearchStockInfo,
           dartDisclosureRisk, fetchNewsRisk, requireEnv, normalizeCode,
+          dartRecentDisclosures, companyNews: fetchCompanyNews, researchProfile: fetchResearchProfile,
+          publicFinancials: fetchPublicFinancials, financialSnapshot,
         });
       }
 
@@ -2252,7 +2256,7 @@ async function dartCorpMap(env) {
   if (cached?.byStock && Object.keys(cached.byStock).length > 1000) return cached.byStock;
   const key = bindingValue(env, "DART_API_KEY");
   const url = `${DART_BASE}/corpCode.xml?crtfc_key=${encodeURIComponent(key)}`;
-  const res = await fetch(url, { redirect: "manual", headers: { accept: "application/zip,application/octet-stream,*/*", "user-agent": "FF-Value-Hunter/1.1" } });
+  const res = await fetch(url, { signal: AbortSignal.timeout(12000), redirect: "manual", headers: { accept: "application/zip,application/octet-stream,*/*", "user-agent": "FF-Value-Hunter/1.1" } });
   if (!res.ok) throw new Error(`DART 고유번호 다운로드 실패 HTTP ${res.status}`);
   const bytes = new Uint8Array(await res.arrayBuffer());
   const xmlBytes = await unzipZipEntry(bytes, ".xml");
@@ -2326,8 +2330,25 @@ function disclosureRiskWeight(title) {
   return { weight: 0, category: null };
 }
 
+async function dartRecentDisclosures(env, stockCode) {
+  const map = await dartCorpMap(env), corp = map[stockCode];
+  if (!corp?.corpCode) return { available: false, status: "unmapped", items: [], message: "DART에서 종목의 기업 고유번호를 찾지 못했습니다." };
+  const end = new Date(), start = new Date(+end - 90 * 86400000);
+  const query = new URLSearchParams({ crtfc_key: bindingValue(env, "DART_API_KEY"), corp_code: corp.corpCode,
+    bgn_de: yyyymmdd(start), end_de: yyyymmdd(end), sort: "date", sort_mth: "desc", page_no: "1", page_count: "100" });
+  const data = await dartJson(`${DART_BASE}/list.json?${query}`, "DART 최근 공시");
+  if (!["000", "013"].includes(data.status)) throw new Error("DART 최근 공시 조회 실패");
+  const items = (data.list || []).map(row => {
+    const risk = disclosureRiskWeight(row.report_nm);
+    return { title: String(row.report_nm || ""), date: row.rcept_dt, receiptNo: row.rcept_no, category: risk.category || "기업 공시", weight: risk.weight,
+      link: /^\d+$/.test(row.rcept_no || "") ? `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${row.rcept_no}` : null };
+  });
+  return { available: true, status: items.length ? "available" : "empty", items, total: Number(data.total_count || 0), truncated: Number(data.total_count || 0) > items.length,
+    since: yyyymmdd(start), until: yyyymmdd(end), fetchedAt: end.toISOString(), source: "OpenDART", message: `최근 90일 공시 ${items.length}건 확인 · 목록 기준이며 본문 판단 전` };
+}
+
 async function dartJson(url, label = "OpenDART") {
-  const res = await fetch(url, { redirect: "manual", headers: { accept: "application/json,*/*", "user-agent": "FF-Value-Hunter/1.1" } });
+  const res = await fetch(url, { signal: AbortSignal.timeout(10000), redirect: "manual", headers: { accept: "application/json,*/*", "user-agent": "FF-Value-Hunter/1.1" } });
   if ([301,302,303,307,308].includes(res.status)) throw new Error(`${label} 리디렉션 오류`);
   const text = await res.text();
   let data; try { data = JSON.parse(text); } catch { throw new Error(`${label} JSON 응답 아님`); }
@@ -2339,7 +2360,7 @@ async function fetchNewsRisk(companyName) {
   const riskTerms = "유상증자 OR 횡령 OR 배임 OR 구속 OR 압수수색 OR 경영권분쟁 OR 상장폐지 OR 영업정지 OR 회생절차 OR 감사의견";
   const q = `\"${companyName}\" (${riskTerms})`;
   const url = `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=ko&gl=KR&ceid=KR:ko`;
-  const res = await fetch(url, { headers: { "user-agent": "FF-Value-Hunter/1.1" } });
+  const res = await fetch(url, { signal: AbortSignal.timeout(9000), headers: { "user-agent": "FF-Value-Hunter/1.1" } });
   if (!res.ok) throw new Error(`뉴스 RSS HTTP ${res.status}`);
   const xml = await res.text();
   const items = [];

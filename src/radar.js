@@ -1,5 +1,9 @@
 import { analyzeSnapshot, backtest, number, seoulDate, validDate } from "../public/radar-engine.js";
 import { buildExpertReport, expertTitle } from "./radar-experts.js";
+import { loadCompanyResearch } from "./company-research.js";
+import { kisRows } from "./kis-errors.js";
+import stockUniverse from "./data/stock-universe.json" with { type: "json" };
+import { priceRange } from "../public/screener-engine.js";
 
 const memory = new Map();
 const pending = new Map();
@@ -29,13 +33,13 @@ async function body(request) {
   catch { fail("올바른 JSON 객체가 필요합니다."); }
 }
 
-async function cached(env, key, ttl, fn) {
+async function cached(env, key, ttl, fn, refresh = false) {
   // Keys are credential-scoped; credentials and responses never enter the public asset cache.
-  const account = `${env.KIS_APP_KEY || ""}:${env.OPENAI_MODEL || ""}:${env.OPENAI_API_KEY || ""}`;
+  const account = `${env.KIS_APP_KEY || ""}:${env.KIS_APP_SECRET || ""}:${env.DART_API_KEY || ""}:${env.OPENAI_MODEL || ""}:${env.OPENAI_API_KEY || ""}`;
   const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(account)))].map(v => v.toString(16).padStart(2, "0")).join("");
   const id = `${hash}:${key}`;
   const hit = memory.get(id);
-  if (hit && hit.expires > Date.now()) return structuredClone(hit.value);
+  if (!refresh && hit && hit.expires > Date.now()) return structuredClone(hit.value);
   if (pending.has(id)) return structuredClone(await pending.get(id));
   const work = (async () => {
     const value = await fn();
@@ -49,7 +53,7 @@ async function cached(env, key, ttl, fn) {
 
 export async function radarSnapshot(env, code, services) {
   services.requireEnv(env, ["KIS_APP_KEY", "KIS_APP_SECRET"]);
-  return cached(env, `snapshot-v1:${seoulDate()}:${code}`, 300, async () => {
+  return cached(env, `snapshot-v2:${seoulDate()}:${code}`, 300, async () => {
     const errors = [];
     const read = async (label, fn, fallback) => {
       try { return await fn(); } catch { errors.push(`${label} 조회 실패`); return fallback; }
@@ -57,36 +61,57 @@ export async function radarSnapshot(env, code, services) {
     const history = await services.kisDailyChart(env, code, 190);
     const investors = await read("투자자 수급", () => services.kisInvestor(env, code), {});
     const price = await read("현재 시세", () => services.kisCurrentPrice(env, code), {});
+    const identity = stockUniverse.stocks.find(stock => stock.code === code);
     let name = price.output?.hts_kor_isnm || null;
     if (!name && services.kisSearchStockInfo) {
       const info = await read("종목 기본정보", () => cached(env, `identity:${code}`, 86400, () => services.kisSearchStockInfo(env, code)), {});
       const output = Array.isArray(info.output) ? info.output[0] : info.output;
       name = output?.prdt_abrv_name || output?.prdt_name || null;
     }
+    name ||= identity?.name || null;
     const result = analyzeSnapshot({ code, name, bars: history, investors: investors.output || [], quote: price.output || {} });
     result.sourceErrors = errors;
+    result.market = identity?.market || null;
+    result.industry = price.output?.bstp_kor_isnm || null;
+    result.marketQuote = { code, ...priceRange(price.output || {}), quoteAt: result.fetchedAt, rangeAt: result.fetchedAt };
     return result;
   });
 }
 
 async function context(env, code, services) {
-  return cached(env, `context:${seoulDate()}:${code}`, 1800, async () => {
+  return cached(env, `context-v2:${seoulDate()}:${code}`, 600, async () => {
     const snapshot = await radarSnapshot(env, code, services);
     const missing = [...snapshot.issues];
-    let financials = [], disclosures = null, news = null;
+    let financials = [], disclosures = null, news = null, financialSource = "KIS", financialUnit = "제공처 원자료";
     try {
       const result = await services.kisIncomeStatement(env, code, "0");
-      financials = (result.output || []).map(row => ({ period: String(row.stac_yymm || ""), revenue: number(row.sale_account), operatingIncome: number(row.bsop_prti ?? row.bsop_prfi), netIncome: number(row.thtr_ntin) }))
+      financials = kisRows(result.output).map(row => ({ period: String(row.stac_yymm || ""), revenue: number(row.sale_account), operatingIncome: number(row.bsop_prti ?? row.bsop_prfi), netIncome: number(row.thtr_ntin) }))
         .filter(row => /^\d{6}$/.test(row.period)).sort((a, b) => b.period.localeCompare(a.period)).slice(0, 4);
       if (!financials.length) missing.push("연간 실적 미확인");
     } catch { missing.push("연간 실적 조회 실패"); }
+    if (!financials.length && services.publicFinancials) {
+      try {
+        const record = await services.publicFinancials(code);
+        financials = [...(record?.annualHistory || [])].reverse();
+        if (financials.length) {
+          financialSource = "NAVER"; financialUnit = "억원";
+          for (const message of ["연간 실적 조회 실패", "연간 실적 미확인"]) { const i = missing.indexOf(message); if (i >= 0) missing.splice(i, 1); }
+        }
+      } catch { /* Other context sources still run. */ }
+    }
     if (env.DART_API_KEY) {
       try { disclosures = await services.dartDisclosureRisk(env, code); if (!disclosures?.available) missing.push("위험 공시 미확인"); } catch { missing.push("위험 공시 조회 실패"); }
     } else missing.push("DART 키 없음 · 공시 미확인");
     if (snapshot.name && snapshot.name !== code) {
-      try { news = await services.fetchNewsRisk(snapshot.name); } catch { missing.push("위험 뉴스 조회 실패"); }
+      try {
+        if (services.companyNews) {
+          const recent = await services.companyNews(code, snapshot.name);
+          news = { ...recent, headlines: recent.items.filter(item => /횡령|배임|상장폐지|회생|유상증자|소송|영업정지/.test(item.title)) };
+          if (!recent.available) missing.push("뉴스 연결 실패");
+        } else news = await services.fetchNewsRisk(snapshot.name);
+      } catch { missing.push("위험 뉴스 조회 실패"); }
     } else missing.push("종목명 미확인 · 위험 뉴스 조회 보류");
-    return { snapshot, financials, disclosures, news, missing };
+    return { snapshot, financials, financialSource, financialUnit, disclosures, news, missing };
   });
 }
 
@@ -101,7 +126,7 @@ export function evidenceFor(data) {
     ["macd", "MACD", s.technical.macd, ""], ["macdSignal", "MACD 신호선", s.technical.signal, ""],
   ].filter(row => row[2] !== null && row[2] !== undefined).map(([id, label, value, unit]) => ({ id, label, value, unit, asOf: s.asOf, source: "KIS" }));
   if (s.risks.length) facts.push({ id: "priceRisks", label: "가격·거래량 위험 신호", value: s.risks.join(" · "), asOf: s.asOf, source: "KIS 일봉 규칙 계산" });
-  for (const [i, row] of data.financials.entries()) facts.push({ id: `financial${i}`, label: "KIS 연간 손익 원자료 · 금액 단위는 제공처 기준", value: row, source: "KIS" });
+  for (const [i, row] of data.financials.entries()) facts.push({ id: `financial${i}`, label: data.financialSource === "NAVER" ? "NAVER 확정 연간 손익 · 단위 억원" : "KIS 연간 손익 원자료 · 금액 단위는 제공처 기준", value: row, source: data.financialSource || "KIS" });
   for (const [i, item] of (data.disclosures?.items || []).entries()) facts.push({ id: `disclosure${i}`, label: "위험 키워드 공시", value: item.title, asOf: item.date, source: "OpenDART" });
   for (const [i, item] of (data.news?.headlines || []).entries()) facts.push({ id: `news${i}`, label: "위험 키워드 뉴스 제목 · 원문 미검증", value: item.title, asOf: item.pubDate, source: "Google News RSS" });
   return facts;
@@ -236,7 +261,15 @@ export async function handleRadar(request, env, services) {
       method(request, "GET");
       const code = services.normalizeCode(url.searchParams.get("code"));
       const result = await context(env, code, services);
-      return response({ ok: true, disclosures: result.disclosures, news: result.news, financials: result.financials, missing: result.missing });
+      return response({ ok: true, disclosures: result.disclosures, news: result.news, financials: result.financials, financialSource: result.financialSource, financialUnit: result.financialUnit, missing: result.missing });
+    }
+    if (path === "/research") {
+      method(request, "GET");
+      const code = services.normalizeCode(url.searchParams.get("code"));
+      const snapshot = await radarSnapshot(env, code, services);
+      const research = await cached(env, `research-v1:${seoulDate()}:${code}`, 600,
+        () => loadCompanyResearch(env, code, snapshot, services), url.searchParams.get("refresh") === "1");
+      return response({ ok: true, research });
     }
     if (path === "/ai") {
       method(request, "POST");

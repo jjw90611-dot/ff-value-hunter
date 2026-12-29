@@ -1,12 +1,11 @@
 import { parseThemeCsv, scoreUniverse, number } from "./radar-engine.js";
+import { initAnalystResearch } from "./analyst-research.js";
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
 const fmt = (value, digits = 0) => number(value) === null ? "—" : Number(value).toLocaleString("ko-KR", { maximumFractionDigits: digits });
 const signed = (value, suffix = "%") => number(value) === null ? "미확인" : `${value > 0 ? "+" : ""}${fmt(value, 2)}${suffix}`;
-const won = value => number(value) === null ? "미확인" : `${fmt(value)}원`;
 const compactWon = value => number(value) === null ? "미확인" : value >= 1e12 ? `${fmt(value / 1e12, 2)}조원` : `${fmt(value / 1e8, 0)}억원`;
-const date = value => /^\d{8}$/.test(value || "") ? `${value.slice(0, 4)}.${value.slice(4, 6)}.${value.slice(6)}` : value || "미확인";
 const time = value => value && Number.isFinite(new Date(value).getTime()) ? new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" }).format(new Date(value)) : "미확인";
 const state = { initialized: false, runningScan: false, cancelScan: false, mapping: [], marketStocks: null, liquid: [], snapshots: new Map(), currentStage: "flow" };
 
@@ -38,8 +37,8 @@ $("analystPanel").innerHTML = `
         <p class="r-footnote">테마 점수는 같은 조회일의 등록 종목 중 거래량 확대·상승 종목 비중·외국인/기관 동반 순매수를 요약합니다. 수급 데이터는 KIS 제공 잠정 수량이며 테마 분류와 대장 후보는 보조 기준입니다.</p>
       </section>
       <section id="analystStockView" class="r-section analyst-stage" hidden>
-        <div class="analyst-banner analyst-banner-stock"><span class="r-kicker">EVIDENCE BEFORE OPINION</span><h2>종목 분석</h2><p>최근 가격·수급, 실적·공시·뉴스를 세 관점으로 나눠 근거와 함께 확인합니다.</p></div>
-        <div class="analyst-input-card"><label for="analystCodes">기업명 또는 종목코드 <small>여러 종목은 쉼표나 줄바꿈으로 구분 · 한 번에 최대 5개</small></label><textarea id="analystCodes" rows="3" placeholder="예: SK이노베이션\n005930"></textarea><div class="analyst-action-row"><p>이름은 KIS 종목 검색으로 코드에 연결합니다. 연결된 AI 설정이 있으면 사용하고, 없으면 기존 KIS 근거 규칙 분석으로 실행합니다.</p><button id="analystRun" class="r-button r-button-primary">3인 분석 시작</button></div></div>
+        <div class="analyst-banner analyst-banner-stock"><span class="r-kicker">DETAILED STOCK ANALYSIS</span><h2>종목 상세 분석</h2><p>기본정보 → 실적·재무 → 최근 뉴스·공시 → 테마 → 수급 → 차트 → 단기·중장기 판단</p></div>
+        <div class="analyst-input-card"><label for="analystCodes">기업명 또는 종목코드 <small>여러 종목은 쉼표나 줄바꿈으로 구분 · 한 번에 최대 5개</small></label><textarea id="analystCodes" rows="3" placeholder="예: SK이노베이션\n005930"></textarea><div class="analyst-action-row"><p>확정 실적과 최근 기업 뉴스를 함께 불러와 쉬운 말로 풀이합니다. 연결된 AI가 있으면 보고서 아래에서 추가 해석도 요청할 수 있습니다.</p><button id="analystRun" class="r-button r-button-primary">상세 분석 시작</button></div></div>
         <div id="analystStockProgress" class="r-progress" hidden><div><b id="analystStockProgressText">분석 준비</b><span id="analystStockProgressPct">0%</span></div><progress id="analystStockProgressBar" value="0" max="100" aria-label="종목 분석 진행률"></progress></div>
         <div id="analystReports" class="analyst-reports"><div class="r-empty"><b>분석할 종목을 입력하거나 STEP 1 결과에서 종목을 선택하세요.</b><p>시장·기업 자료가 확인되지 않으면 미확인으로 표시합니다.</p></div></div>
       </section>
@@ -51,10 +50,13 @@ function headers() {
   return key ? { "x-app-key": key } : {};
 }
 async function api(path, payload) {
-  const init = { method: payload ? "POST" : "GET", headers: headers(), cache: "no-store", signal: AbortSignal.timeout(path === "/ai" ? 95_000 : 80_000) };
+  const init = { method: payload ? "POST" : "GET", headers: headers(), cache: "no-store", signal: AbortSignal.timeout(path === "/api/radar/ai" ? 95_000 : 80_000) };
   if (payload) { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(payload); }
   const response = await fetch(path, init), data = await response.json().catch(() => null);
-  if (!response.ok || !data?.ok) throw new Error(data?.error || `요청 실패 (HTTP ${response.status})`);
+  if (!response.ok || !data?.ok) {
+    if (response.status === 401) window.dispatchEvent(new Event("ff:access-required"));
+    throw Object.assign(new Error(data?.error || `요청 실패 (HTTP ${response.status})`), { status: response.status });
+  }
   return data;
 }
 function say(text, error = false) { $("analystMessage").textContent = text; $("analystMessage").hidden = !text; $("analystMessage").classList.toggle("r-message-error", error); }
@@ -161,83 +163,8 @@ async function scan() {
   finally { state.runningScan = false; $("analystScan").disabled = false; $("analystScope").disabled = false; $("analystStop").hidden = true; renderResults(errors); }
 }
 
-function normalizedName(value) { return String(value || "").replace(/\s+/g, "").toLocaleLowerCase("ko-KR"); }
-async function resolveCode(value) {
-  const query = value.trim();
-  if (/^\d{6}$/.test(query)) return { code: query, name: query };
-  const result = await api(`/api/search-stocks?q=${encodeURIComponent(query)}&limit=10`);
-  const items = result.items || [], exact = items.find(item => normalizedName(item.name) === normalizedName(query) || normalizedName(item.englishName) === normalizedName(query));
-  const found = exact || items[0];
-  if (!found?.code) throw new Error(`종목을 찾지 못했습니다: ${query}`);
-  return found;
-}
-function contextMarkup(data) {
-  const safeHref = value => { try { const url = new URL(value); return url.protocol === "https:" ? escape(url.href) : "#"; } catch { return "#"; } };
-  const earnings = (data.financials || []).map(item => `<p>${escape(date(item.period))} · 매출 ${fmt(item.revenue)} · 영업이익 ${fmt(item.operatingIncome)} · 순이익 ${fmt(item.netIncome)}</p>`).join("") || `<p>확인된 연간 손익 자료가 없습니다.</p>`;
-  const disclosures = (data.disclosures?.items || []).slice(0, 5).map(item => `<p><a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${/^\d+$/.test(item.receiptNo || "") ? item.receiptNo : ""}" target="_blank" rel="noopener noreferrer">${escape(item.title)}</a><small>${escape(date(item.date))}</small></p>`).join("") || `<p>${escape(data.disclosures?.message || "확인된 위험 키워드 공시 없음 · 전체 공시를 의미하지 않음")}</p>`;
-  const news = (data.news?.headlines || []).slice(0, 5).map(item => `<p><a href="${safeHref(item.link)}" target="_blank" rel="noopener noreferrer">${escape(item.title)}</a><small>${escape(time(item.pubDate))}</small></p>`).join("") || `<p>확인된 위험 키워드 뉴스 제목 없음 · 일반 뉴스 전체를 뜻하지 않음</p>`;
-  return `<div class="analyst-context-grid"><article class="r-card"><h4>최근 연간 실적 · KIS</h4>${earnings}</article><article class="r-card"><h4>위험 키워드 공시 · OpenDART</h4>${disclosures}</article><article class="r-card"><h4>위험 키워드 뉴스 · Google News</h4>${news}</article></div><p class="r-footnote">${escape((data.missing || []).join(" · ") || "표시 자료의 전체 원문과 관련성을 별도로 확인하세요.")}</p>`;
-}
-function reportCard(analysis) {
-  const report = analysis.report, factMap = new Map((analysis.facts || []).map(fact => [fact.id, fact]));
-  const notes = values => (values || []).map(note => `<li>${escape(note.text)}<small>${(note.evidenceIds || []).map(id => { const fact = factMap.get(id); if (!fact) return "근거 확인 불가"; const value = typeof fact.value === "object" ? JSON.stringify(fact.value) : fact.value; return `${escape(fact.label)}: ${escape(value)}${escape(fact.unit || "")}`; }).join(" · ")}</small></li>`).join("") || `<li>자료가 부족해 확인된 관찰이 없습니다.</li>`;
-  const angle = analysis.role === "technical" ? "단기 · 1~4주 차트" : analysis.role === "business" ? "중장기 · 기업 자료" : "수급 · 단기/중기 흐름";
-  const method = analysis.method === "rules" ? "KIS 데이터 · 근거 규칙 분석" : analysis.method === "llm" ? `${escape(analysis.model || "연결 AI")} · 생성형 분석` : "분석 API 조회 실패";
-  return `<article class="r-card analyst-expert-card"><div class="analyst-expert-head"><div><span class="r-kicker">${escape(angle)}</span><h3>${escape(analysis.title)}</h3></div><span class="r-tag">${escape(report.stance)}</span></div><h4>관찰 근거</h4><ul>${notes(report.observations)}</ul><h4>위험 요인</h4><ul class="analyst-risk-list">${notes(report.risks)}</ul><h4>추가 확인</h4><ul>${(report.checks || []).map(text => `<li>${escape(text)}</li>`).join("") || "<li>추가 확인 항목 없음</li>"}</ul><p class="r-footnote">${method} · 기준 ${escape(date(analysis.asOf))} · 생성 ${escape(time(analysis.generatedAt))}</p></article>`;
-}
-function stockShell(stock, market, quote = {}) {
-  const themes = [...new Set(state.mapping.filter(item => item.code === stock.code).map(item => item.theme))];
-  const price = quote.price ?? stock.currentPrice;
-  const items = [["조회 시점 현재가", won(price), quote.quoteSource || "KIS"], ["52주 최저", won(quote.low52), quote.rangeSource || "미확인"], ["52주 최고", won(quote.high52), quote.rangeSource || "미확인"], ["PER", number(quote.quoteValuation?.per) === null ? "미확인" : `${fmt(quote.quoteValuation.per, 2)}배`, quote.quoteValuation?.source || "미확인"], ["PBR", number(quote.quoteValuation?.pbr) === null ? "미확인" : `${fmt(quote.quoteValuation.pbr, 2)}배`, quote.quoteValuation?.source || "미확인"], ["시가총액", compactWon(stock.marketCap), stock.source || "KIS"], ["5거래일 등락률", signed(stock.return5), "완료 일봉"], ["외국인 / 기관 5일", `${signed(stock.flow?.foreign5, "주")} / ${signed(stock.flow?.institution5, "주")}`, stock.flowType || "KIS"], ["RSI 14", fmt(stock.technical?.rsi, 1), "완료 일봉"]];
-  const quoteTime = quote.quoteAt ? time(quote.quoteAt) : date(stock.asOf);
-  return `<article class="analyst-stock-result" id="analyst-result-${escape(stock.code)}"><div class="r-section-head"><div><span class="r-kicker">${escape(stock.code)} · ${escape(market || "시장 미확인")}</span><h2>${escape(stock.name)}</h2><p>테마 ${escape(themes.join(" · ") || "등록 테마 연결 없음")} · 기준일 ${escape(date(stock.asOf))}</p></div></div><div class="analyst-quote-grid">${items.map(([label, value, source]) => `<div class="r-mini-card"><span>${label}</span><b>${value}</b><small>${escape(source)} · ${escape(quoteTime)}</small></div>`).join("")}</div><div class="analyst-context" id="analyst-context-${escape(stock.code)}"><p>실적·공시·뉴스 확인 중…</p></div><div class="analyst-report-grid" id="analyst-reports-${escape(stock.code)}"></div><p class="r-footnote">시세·일봉·수급은 제공처와 기준 시각이 다를 수 있습니다. PER/PBR와 52주 범위는 제공처 공개 지표입니다.</p></article>`;
-}
-async function analyzeStocks() {
-  const queries = [...new Set($("analystCodes").value.split(/[\n,，;；]+/).map(value => value.trim()).filter(Boolean))];
-  if (!queries.length) { say("기업명 또는 6자리 종목코드를 입력하세요.", true); return; }
-  if (queries.length > 5) { say("한 번에 최대 5개 종목까지 분석할 수 있습니다.", true); return; }
-  $("analystRun").disabled = true; $("analystReports").innerHTML = ""; $("analystStockProgress").hidden = false;
-  let stepCount = 0, total = queries.length * 5;
-  const progress = text => { stepCount++; const pct = Math.round(stepCount / total * 100); $("analystStockProgressText").textContent = text; $("analystStockProgressPct").textContent = `${pct}%`; $("analystStockProgressBar").value = pct; };
-  try {
-    const status = await api("/api/radar/status");
-    if (!status.kis) throw new Error("KIS 연결을 확인할 수 없습니다.");
-    for (const query of queries) {
-      let item;
-      try { item = await resolveCode(query); } catch (error) { $("analystReports").insertAdjacentHTML("beforeend", `<div class="r-message r-message-error">${escape(error.message)}</div>`); stepCount += 5; continue; }
-      progress(`${item.name || item.code} · 기본 시세·차트 확인 중`);
-      let stock = state.snapshots.get(item.code);
-      try {
-        if (!stock) { const result = await api(`/api/radar/stocks/${item.code}`); stock = result.stock; state.snapshots.set(item.code, stock); }
-      } catch (error) {
-        $("analystReports").insertAdjacentHTML("beforeend", `<div class="r-message r-message-error">${escape(item.name || item.code)} (${escape(item.code)}) · KIS 종목자료 조회 실패: ${escape(error.message)}</div>`);
-        stepCount += 4; continue;
-      }
-      let quote = {};
-      try { quote = (await api("/api/screener/quotes", { codes: [item.code] })).records?.[0] || {}; } catch { /* Valuation/range stays visibly unavailable when this provider is not configured. */ }
-      $("analystReports").insertAdjacentHTML("beforeend", stockShell({ ...stock, name: item.name && item.name !== item.code ? item.name : stock.name }, item.market, quote));
-      progress(`${stock.name} · 실적·공시·뉴스 조회 중`);
-      try {
-        const context = await api(`/api/radar/context?code=${item.code}`);
-        $(`analyst-context-${item.code}`).innerHTML = contextMarkup(context);
-      } catch (error) { $(`analyst-context-${item.code}`).innerHTML = `<p class="r-message r-message-error">실적·공시·뉴스 조회 실패: ${escape(error.message)}</p>`; }
-      const analyses = [];
-      for (const role of ["flow", "technical", "business"]) {
-        progress(`${stock.name} · ${{ flow: "수급", technical: "차트", business: "기업·뉴스" }[role]} 분석 중`);
-        try {
-          const result = await api("/api/radar/ai", { code: item.code, role });
-          analyses.push(result.analysis);
-        } catch (error) {
-          analyses.push({ role, title: `${{ flow: "수급", technical: "차트", business: "기업·뉴스" }[role]} 분석`, method: "unavailable", asOf: stock.asOf, generatedAt: new Date().toISOString(), report: { stance: "분석 보류", observations: [], risks: [{ text: error.message, evidenceIds: [] }], checks: ["API 연결과 조회 제한을 확인한 뒤 다시 실행하세요."] }, facts: [] });
-        }
-        $(`analyst-reports-${item.code}`).innerHTML = analyses.map(reportCard).join("");
-        if (role !== "business" && status.ai) await new Promise(resolve => setTimeout(resolve, 1600));
-      }
-    }
-    $("analystStockProgressText").textContent = `분석 종료 · ${queries.length}개 입력 · 요청 ${Math.min(stepCount, total)}/${total}`;
-  } catch (error) { say(error.message, true); $("analystStockProgressText").textContent = `분석 중단 · ${Math.min(stepCount, total)}/${total}`; }
-  finally { $("analystRun").disabled = false; }
-}
+const researchAnalysis = initAnalystResearch({ api, getMapping: () => state.mapping, snapshots: state.snapshots, say });
+async function analyzeStocks() { return researchAnalysis.run(); }
 
 async function initialize() {
   if (state.initialized) return;
@@ -245,7 +172,12 @@ async function initialize() {
   try {
     const csv = await fetch("/radar-themes.csv", { cache: "no-cache" });
     if (!csv.ok) throw new Error("기본 테마 구성표를 불러오지 못했습니다.");
-    state.mapping = parseThemeCsv(await csv.text());
+    let mapping = parseThemeCsv(await csv.text());
+    try {
+      const saved = JSON.parse(localStorage.getItem("ff_radar_mapping") || "null");
+      if (Array.isArray(saved)) mapping = parseThemeCsv(["code,name,theme", ...saved.map(row => [row.code, row.name, row.theme].map(value => `"${String(value).replaceAll('"', '""')}"`).join(","))].join("\n"));
+    } catch { /* An invalid saved mapping does not remove the default mapping. */ }
+    state.mapping = mapping;
     const status = await api("/api/radar/status");
     $("analystProvider").textContent = status.ai ? `KIS · ${status.model} 연결` : status.kis ? "KIS · 규칙 기반 분석 사용 가능" : "KIS 설정 확인 필요";
     if (!status.kis) say("KIS APP 설정을 확인하세요. 기존 접속키와 KIS 연결 설정을 사용합니다.", true);
@@ -276,5 +208,5 @@ $("analystExport").addEventListener("click", () => {
   const link = document.createElement("a"), url = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" })); link.href = url; link.download = "theme-stock-candidates.csv"; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 window.addEventListener("ff:analyst-open", initialize);
-window.addEventListener("ff:access-changed", () => { if (state.initialized) api("/api/radar/status").then(status => { $("analystProvider").textContent = status.ai ? `KIS · ${status.model} 연결` : status.kis ? "KIS · 규칙 기반 분석 사용 가능" : "KIS 설정 확인 필요"; }).catch(error => say(error.message, true)); });
+window.addEventListener("ff:access-changed", () => { if (state.initialized) api("/api/radar/status").then(status => { say(""); $("accessKey")?.removeAttribute("aria-invalid"); $("analystProvider").textContent = status.ai ? `KIS · ${status.model} 연결` : status.kis ? "KIS · 규칙 기반 분석 사용 가능" : "KIS 설정 확인 필요"; }).catch(error => say(error.message, true)); });
 if ($("analystTab").getAttribute("aria-selected") === "true") initialize();

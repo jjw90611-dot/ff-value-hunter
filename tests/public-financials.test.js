@@ -49,7 +49,8 @@ test("annual history preserves actual years only, reaches discovery and enrichme
   const expired = discoveryRecord(stock(), {}, +captured + 8 * 86400000); assert.deepEqual(expired.annualHistory, []);
 });
 
-test("annual growth compares consecutive full years independently and rejects gaps, missing figures, estimates, duplicates and loss reduction", () => {
+test("annual growth compares consecutive full years independently and rejects gaps, missing figures, estimates, duplicates and loss reduction", t => {
+  t.mock.method(Date, "now", () => +captured);
   const history = [
     { period: "202303", revenue: 100, operatingIncome: 10 },
     { period: "202403", revenue: 110, operatingIncome: 20 },

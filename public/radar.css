@@ -347,10 +347,71 @@
 .analyst-expert-card li small { display:block; margin-top:4px; color:var(--r-muted); overflow-wrap:anywhere; }
 .analyst-expert-card .analyst-risk-list li::marker { color:var(--r-red); }
 .analyst-stock-result .r-section-head { margin-bottom:14px; }
+.a-report-intro { padding:12px 0 24px; border-bottom:1px solid var(--r-line); }
+.a-report-intro h2 { margin:8px 0 !important; font-size:1.55rem; }
+.a-report-intro small { display:block; margin-top:10px; color:var(--r-muted); font-size:.8rem; }
+.a-detailed-report { font-size:.96rem; line-height:1.85; overflow-wrap:anywhere; }
+.a-detailed-report p { margin:8px 0; }
+.a-detailed-report b { color:var(--r-text); }
+.a-detailed-report ul { margin:10px 0; padding-left:22px; }
+.a-detailed-report li { margin:9px 0; }
+.a-report-section { padding:28px 0; border-bottom:1px solid var(--r-line); }
+.a-report-section > h3 { display:flex; gap:12px; align-items:center; font-size:1.2rem; margin:0 0 20px; }
+.a-report-section > h3 > span { display:inline-grid; place-items:center; flex-shrink:0; width:32px; height:32px; border:1px solid #6de3bd55; border-radius:9px; background:#6de3bd10; color:var(--r-accent); }
+.a-report-section h4 { font-size:1rem; margin:22px 0 12px; }
+.a-report-section h4 small { display:inline; margin-left:8px; color:var(--r-muted); font-weight:400; font-size:.8rem; }
+.a-one-line { padding:15px 18px; border-left:3px solid var(--r-accent); border-radius:0 8px 8px 0; background:var(--r-panel-alt); color:var(--r-text) !important; margin-top:22px !important; }
+.a-one-line > b { display:block; font-size:.8rem; color:var(--r-accent); margin-bottom:5px; }
+.a-overview-grid { display:grid; grid-template-columns:1fr 1.3fr 1fr; gap:22px; align-items:center; }
+.a-overview-grid > div { min-width:0; }
+.a-overview-grid .r-price-range { min-width:0; gap:9px; }
+.a-overview-grid small { display:block; color:var(--r-muted); font-size:.76rem; }
+.a-overview-grid .r-valuation { font-size:1.05rem; }
+.a-financial-table { min-width:580px !important; }
+.a-financial-table td:first-child,.a-financial-table th:first-child { text-align:left !important; }
+.a-comparison-grid,.a-scenario-grid,.a-conclusion-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:18px 0; }
+.a-comparison-grid p,.a-ratio-grid p { padding:14px 18px; margin:0; border:1px solid var(--r-line); border-radius:10px; background:var(--r-panel); }
+.a-comparison-grid b,.a-ratio-grid b { display:block; font-size:.82rem; margin-bottom:5px; color:var(--r-muted); }
+.a-ratio-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:20px 0; }
+.a-news-list { padding:0; margin:16px 0; list-style:none; display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+.a-news-list li { margin:0; padding:18px; border:1px solid var(--r-line); background:var(--r-panel); border-radius:11px; }
+.a-news-list li > div { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
+.a-news-list small { color:var(--r-muted); font-size:.75rem; }
+.a-news-list a { display:block; line-height:1.65; color:var(--r-text); font-weight:750; }
+.a-news-list p { font-size:.85rem; line-height:1.8; }
+.a-news-meaning { border-top:1px solid var(--r-line); padding-top:10px; }
+.a-news-meaning b { color:var(--r-accent); }
+.a-filings { margin:24px 0 14px; }
+.a-filings summary { cursor:pointer; font-weight:750; }
+.a-filing-list { list-style:none; padding:0 !important; }
+.a-filing-list li { display:flex; gap:12px; flex-wrap:wrap; border-bottom:1px solid var(--r-line); padding:10px 0; margin:0; }
+.a-filing-list li > span { color:var(--r-muted); font-size:.85rem; }
+.a-filing-list li > a { flex:1 1 280px; }
+.a-peer-list { display:flex; gap:10px; flex-wrap:wrap; }
+.a-peer-list a { display:flex; gap:18px; justify-content:space-between; align-items:center; border:1px solid var(--r-line); border-radius:9px; padding:10px 14px; }
+.a-source-error { margin:20px 0; padding:18px; border:1px solid #e7aa6366; border-radius:10px; background:#e7aa630a; }
+.a-source-error b { color:#e7b376; }
+.a-source-error p,.a-source-error li { font-size:.88rem; }
+.a-research-retry { margin-top:10px; }
+.a-price-chart { background:var(--r-panel); border:1px solid var(--r-line); padding:10px; border-radius:12px; }
+.a-price-chart svg { width:100%; display:block; overflow:visible; }
+.a-price-chart svg text { fill:var(--r-muted); font-size:11px; }
+.a-scenario { padding:20px; border:1px solid var(--r-line); background:var(--r-panel); border-radius:12px; }
+.a-scenario header { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:12px; border-bottom:1px solid var(--r-line); padding-bottom:14px; margin-bottom:16px; }
+.a-scenario h4 { margin:0; }
+.a-scenario strong { display:inline-block; padding:5px 12px; border-radius:7px; background:#6de3bd14; color:var(--r-accent); }
+.a-scenario h5 { color:var(--r-muted); font-size:.87rem; margin:22px 0 8px; }
+.a-scenario p,.a-scenario li { font-size:.9rem; }
+.a-conclusion-grid > div { padding:0 10px; }
+.a-ai-extra { margin-top:24px; padding-top:20px; border-top:1px solid var(--r-line); }
+.a-ai-extra summary { cursor:pointer; color:var(--r-muted); font-size:.9rem; }
 @media(max-width:900px) {
   .analyst-controls { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .analyst-report-grid { grid-template-columns:1fr; }
   .analyst-context-grid { grid-template-columns:1fr; }
+  .a-overview-grid { grid-template-columns:1fr 1fr; }
+  .a-overview-grid > div:last-child { grid-column:1/-1; }
+  .a-ratio-grid { grid-template-columns:1fr 1fr; }
 }
 @media(max-width:560px) {
   .workspace-tabs button { padding:10px 7px; font-size:.74rem; line-height:1.35; }
@@ -365,4 +426,10 @@
   .analyst-quote-grid { grid-template-columns:1fr 1fr; gap:8px; }
   .analyst-stock-result { padding:14px; }
   .analyst-action-row > .r-button { width:100%; }
+  .a-overview-grid,.a-scenario-grid,.a-comparison-grid,.a-conclusion-grid,.a-news-list { grid-template-columns:1fr; }
+  .a-report-section { padding:24px 0; }
+  .a-report-section > h3 { font-size:1.1rem; gap:9px; }
+  .a-detailed-report { font-size:.92rem; }
+  .a-news-list li,.a-scenario { padding:14px; }
+  .a-overview-grid .r-price-range { font-size:1rem; }
 }

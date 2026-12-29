@@ -115,6 +115,24 @@ test("AI response validation rejects fabricated evidence, numeric targets, and m
   assert.throws(() => validateReport({ stance: "매수" }, []));
 });
 
+test("detailed research is protected, retains independent sources, and refresh retries a failed news source", async () => {
+  const denied = await worker.fetch(req("/research?code=005930"), { APP_ACCESS_KEY: "fake-access" });
+  assert.equal(denied.status, 401);
+  const s = services(); let newsCalls = 0, financialCalls = 0;
+  s.publicFinancials = async () => { financialCalls++; return { financialAt: new Date().toISOString(), quarters: [{ period: "202609", revenue: 100, operatingIncome: 10 }], annualHistory: [] }; };
+  s.researchProfile = async () => ({ name: "테스트기업", peers: [], quote: {} });
+  s.companyNews = async () => { newsCalls++; return { available: newsCalls > 1, items: newsCalls > 1 ? [{ title: "테스트기업 뉴스" }] : [] }; };
+  s.dartRecentDisclosures = async () => { throw new Error("test provider unavailable"); };
+  const isolated = { ...env, KIS_APP_KEY: "detailed-research-test", DART_API_KEY: "test-dart-key" };
+  const first = await (await handleRadar(req("/research?code=005930"), isolated, s)).json();
+  assert.equal(first.research.financials.quarters.length, 1); assert.equal(first.research.news.available, false);
+  assert.equal(first.research.disclosures.available, false); assert.ok(first.research.failures.some(item => item.key === "disclosures"));
+  await handleRadar(req("/research?code=005930"), isolated, s);
+  assert.equal(financialCalls, 1); assert.equal(newsCalls, 1);
+  const retried = await (await handleRadar(req("/research?code=005930&refresh=1"), isolated, s)).json();
+  assert.equal(newsCalls, 2); assert.equal(retried.research.news.available, true);
+});
+
 test("structured Responses API call uses only server evidence, caches results, and never returns API credentials", async () => {
   const originalFetch = globalThis.fetch;
   const configured = { ...env, KIS_APP_KEY: "isolated-test-ai", OPENAI_API_KEY: "test-ai-secret", OPENAI_MODEL: "fixture-model", APP_ACCESS_KEY: "fixture-access" };

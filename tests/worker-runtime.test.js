@@ -5,6 +5,7 @@ import { build } from "esbuild";
 import { cumulativeIncome } from "./screener-fixtures.js";
 import basic from "./data/naver-basic-195500-20261210.json" with { type: "json" };
 import integration from "./data/naver-integration-195500-20261210.json" with { type: "json" };
+import quoteSnapshot from "../src/data/market-quotes.json" with { type: "json" };
 
 test("Cloudflare runtime keeps discovery usable with broken ratios and reuses detailed evidence cache", async () => {
   const { outputFiles } = await build({ entryPoints: ["src/worker.js"], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022" });
@@ -68,6 +69,12 @@ test("the Cloudflare quote route works with only the access key, bounds concurre
     assert.equal(calls, 20); assert.ok(peak <= 4);
     const cached = await (await request()).json(); assert.equal(calls, 20); assert.ok(cached.records.every(row => row.cached));
     const index = await (await mf.dispatchFetch("https://test.invalid/api/screener/discovery", { headers })).json();
-    assert.ok(index.quotes.available > 2000); assert.ok(index.stocks.find(row => row.code === "195500").marketQuote.low52 > 0); assert.equal(calls, 20);
+    if (Date.now() - Date.parse(quoteSnapshot.generatedAt) >= 8 * 86400000) {
+      assert.equal(index.quotes.available, 0, "expired deployed prices must stay excluded while live quote requests still work");
+      assert.equal(index.stocks.find(row => row.code === "195500").marketQuote, undefined);
+    } else {
+      assert.ok(index.quotes.available > 2000); assert.ok(index.stocks.find(row => row.code === "195500").marketQuote.low52 > 0);
+    }
+    assert.equal(calls, 20);
   } finally { await mf.dispose(); }
 });
