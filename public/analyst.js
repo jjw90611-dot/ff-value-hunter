@@ -8,7 +8,7 @@ const won = value => number(value) === null ? "미확인" : `${fmt(value)}원`;
 const compactWon = value => number(value) === null ? "미확인" : value >= 1e12 ? `${fmt(value / 1e12, 2)}조원` : `${fmt(value / 1e8, 0)}억원`;
 const date = value => /^\d{8}$/.test(value || "") ? `${value.slice(0, 4)}.${value.slice(4, 6)}.${value.slice(6)}` : value || "미확인";
 const time = value => value && Number.isFinite(new Date(value).getTime()) ? new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" }).format(new Date(value)) : "미확인";
-const state = { initialized: false, runningScan: false, cancelScan: false, mapping: [], snapshots: new Map(), currentStage: "flow" };
+const state = { initialized: false, runningScan: false, cancelScan: false, mapping: [], marketStocks: null, liquid: [], snapshots: new Map(), currentStage: "flow" };
 
 $("analystPanel").innerHTML = `
   <div class="radar-app" id="analystApp" data-theme="dark">
@@ -19,15 +19,15 @@ $("analystPanel").innerHTML = `
       <section id="analystFlowView" class="r-section analyst-stage">
         <div class="analyst-banner analyst-banner-flow"><span class="r-kicker">FOLLOW THE MONEY</span><h2>수급 테마 검색</h2><p>선택한 KIS 종목군의 완료 일봉·거래량·외국인/기관 수급을 비교합니다.</p></div>
         <div class="analyst-controls">
-          <label class="r-field">스캔 범위<select id="analystScope"><option value="combined">등록 테마 + 거래대금 상위 30</option><option value="themes">등록 테마 종목</option><option value="liquid">거래대금 상위 30</option></select></label>
+          <label class="r-field">스캔 범위<select id="analystScope"><option value="market">전체시장 KOSPI·KOSDAQ</option><option value="combined">등록 테마 + 거래대금 상위 30</option><option value="themes">등록 테마 종목</option><option value="liquid">거래대금 상위 30</option></select></label>
           <label class="r-field analyst-range">5거래일 상승률 최소 <b id="analystReturnLabel">0%</b><input id="analystReturnMin" type="range" min="0" max="30" step="1" value="0"></label>
           <label class="r-field analyst-range">거래량 배수 최소 <b id="analystVolumeLabel">1.5배</b><input id="analystVolumeMin" type="range" min="1" max="5" step="0.1" value="1.5"></label>
           <label class="r-field">연속 상승일 최소<select id="analystRiseDays"><option value="0">제한 없음</option><option value="1">1일</option><option value="2" selected>2일</option><option value="3">3일</option><option value="4">4일</option><option value="5">5일</option></select></label>
           <label class="r-field">시가총액 최소 (억원)<input id="analystMarketCap" type="number" min="0" max="10000000" step="100" value="1000"></label>
           <label class="r-field">5일 외국인+기관 순매수 최소 (주)<input id="analystFlowMin" type="number" min="0" max="1000000000" step="1000" value="0"></label>
-          <label class="r-field">조회 종목 수 상한<input id="analystLimit" type="number" min="1" max="80" step="1" value="55"></label>
+          <label class="r-field">조회 종목 수 상한<input id="analystLimit" type="number" min="1" max="1200" step="50" value="1200"></label>
         </div>
-        <div class="analyst-action-row"><p>기본 테마는 관리 가능한 종목-테마 매핑입니다. 스캔 후보는 최대 80종목이며 시장 전 종목 전수 스캔은 아닙니다.</p><button id="analystScan" class="r-button r-button-primary">수급 테마 검색</button><button id="analystStop" class="r-button" hidden>현재 조회 후 중지</button></div>
+        <div class="analyst-action-row"><p>전체시장 모드는 공식 KOSPI·KOSDAQ 목록에서 최대 1,200종목을 KIS로 확인합니다. 시가총액 기준으로 사전 범위를 좁힙니다. 조회 중 진행률을 표시하며 화면에는 상위 100개, CSV에는 전체 결과를 담습니다.</p><button id="analystScan" class="r-button r-button-primary">수급 테마 검색</button><button id="analystStop" class="r-button" hidden>현재 조회 후 중지</button></div>
         <div id="analystProgress" class="r-progress" hidden><div><b id="analystProgressText">스캔 준비</b><span id="analystProgressPct">0%</span></div><progress id="analystProgressBar" value="0" max="100" aria-label="수급 테마 스캔 진행률"></progress></div>
         <div class="analyst-stat-grid" id="analystStats"><div class="r-mini-card"><span>조회 후보</span><b>—</b><small>KIS 일봉 요청 전</small></div><div class="r-mini-card"><span>데이터 확인</span><b>—</b><small>완료 일봉·수급</small></div><div class="r-mini-card"><span>조건 충족</span><b>—</b><small>선택한 기준</small></div><div class="r-mini-card"><span>테마 확인</span><b>—</b><small>등록 테마 비교</small></div></div>
         <div class="r-section-head analyst-results-head"><div><span class="r-kicker">MONEY FLOW</span><h2>수급이 모인 테마</h2><p id="analystThemeMeta">스캔을 완료하면 테마별 거래대금과 상승 비중을 비교합니다.</p></div></div>
@@ -99,16 +99,32 @@ function renderResults(errors = []) {
     if (leader) leaders.add(leader.code);
     return `<article class="r-theme-card ${theme.change > 0 ? "r-up" : theme.change < 0 ? "r-down" : ""}"><div><span>${theme.rank ? `${theme.rank}위` : "부분 확인"}</span><small>${theme.count}/${theme.total}종목 자료</small></div><h3>${escape(theme.name)}</h3><strong>${signed(theme.change)}</strong><div class="r-theme-footer"><span>거래대금 ${compactWon(theme.value)}</span><b>${theme.score === null ? "점수 미확인" : `${fmt(theme.score, 1)}점`}</b></div><small>상승 비중 ${theme.breadth === null ? "미확인" : `${fmt(theme.breadth, 1)}%`} · 거래량 배수 ${theme.valueRatio === null ? "미확인" : `${fmt(theme.valueRatio, 2)}배`}</small><small>${leader ? `대장 후보 ${escape(leader.name)} · ${compactWon(leader.value)}` : "현재 필터 통과 대장 후보 없음"}</small>${members.length > 1 ? `<small>관련 후보 ${members.slice(1, 4).map(item => escape(item.name)).join(" · ")}</small>` : ""}</article>`;
   }).join("") || `<div class="r-empty"><b>테마별 비교자료가 부족합니다.</b><p>테마 연결 종목을 더 스캔하거나 조회 오류를 확인하세요.</p></div>`;
-  $("analystStockMeta").textContent = `${qualified.length}개 조건 충족 · ${rows.length - qualified.length}개 제외/미확인 · 거래대금 순 대장 후보로 분류`;
-  $("analystRows").innerHTML = rows.map(stock => `<tr><td><b>${escape(stock.name)}</b><small>${escape(stock.code)} · ${escape(stock.themes.join(" · ") || "등록 테마 없음")}</small></td><td class="${stock.return5 > 0 ? "r-up" : stock.return5 < 0 ? "r-down" : ""}">${signed(stock.return5)}</td><td>${stock.volumeRatio === null ? "미확인" : `${fmt(stock.volumeRatio, 2)}배`}</td><td>${fmt(stock.risingDays)}일</td><td>${compactWon(stock.marketCap)}</td><td><span class="${(stock.flowTotal ?? 0) >= 0 ? "r-up" : "r-down"}">${signed(stock.flow?.foreign5, "주")}</span><small>기관 ${signed(stock.flow?.institution5, "주")}</small></td><td><span class="r-tag ${stock.passes ? "" : "r-risk-tag"}">${stock.passes ? leaders.has(stock.code) ? "대장 후보" : stock.themes.length ? "조건 충족" : "조건 충족 · 미분류" : "조건 미충족/자료부족"}</span></td><td><button class="r-button analyst-open-stock" data-stock-code="${escape(stock.code)}" data-stock-name="${escape(stock.name)}">분석</button></td></tr>`).join("") || `<tr><td colspan="8" class="r-table-empty">검색 결과가 없습니다.</td></tr>`;
+  const visible = rows.slice(0, 100);
+  $("analystStockMeta").textContent = `${qualified.length}개 조건 충족 · ${rows.length - qualified.length}개 제외/미확인 · 상위 ${visible.length}/${rows.length}개 표시 · 거래대금 기준 대장 후보`;
+  $("analystRows").innerHTML = visible.map(stock => `<tr><td><b>${escape(stock.name)}</b><small>${escape(stock.code)} · ${escape(stock.themes.join(" · ") || "등록 테마 없음")}</small></td><td class="${stock.return5 > 0 ? "r-up" : stock.return5 < 0 ? "r-down" : ""}">${signed(stock.return5)}</td><td>${stock.volumeRatio === null ? "미확인" : `${fmt(stock.volumeRatio, 2)}배`}</td><td>${fmt(stock.risingDays)}일</td><td>${compactWon(stock.marketCap)}</td><td><span class="${(stock.flowTotal ?? 0) >= 0 ? "r-up" : "r-down"}">${signed(stock.flow?.foreign5, "주")}</span><small>기관 ${signed(stock.flow?.institution5, "주")}</small></td><td><span class="r-tag ${stock.passes ? "" : "r-risk-tag"}">${stock.passes ? leaders.has(stock.code) ? "대장 후보" : stock.themes.length ? "조건 충족" : "조건 충족 · 미분류" : "조건 미충족/자료부족"}</span></td><td><button class="r-button analyst-open-stock" data-stock-code="${escape(stock.code)}" data-stock-name="${escape(stock.name)}">분석</button></td></tr>`).join("") || `<tr><td colspan="8" class="r-table-empty">검색 결과가 없습니다.</td></tr>`;
   $("analystExport").disabled = !rows.length;
   $("analystErrors").hidden = !errors.length; $("analystErrorList").innerHTML = errors.map(error => `<li>${escape(error)}</li>`).join("");
 }
-function buildCandidates(mode) {
+async function buildCandidates(mode) {
   const registered = [...new Map(state.mapping.map(item => [item.code, { code: item.code, name: item.name, source: "등록 테마" }])).values()];
-  const liquid = state.liquid || [];
+  const limit = Math.max(1, Math.min(1200, Number($("analystLimit").value) || 1200));
+  if (mode === "market") {
+    if (!state.marketStocks) {
+      $("analystProgressText").textContent = "KOSPI·KOSDAQ 전체 종목 목록 준비 중";
+      const data = await api("/api/screener/discovery");
+      state.marketStocks = (data.stocks || []).filter(item => ["KOSPI", "KOSDAQ"].includes(item.market) && !item.risk?.suspended && !item.risk?.liquidation && !item.risk?.managed && !item.risk?.spac && !item.risk?.preferred);
+    }
+    const minimum = filterSettings().marketCap;
+    return [...state.marketStocks].filter(item => number(item.marketCap) === null || item.marketCap >= minimum)
+      .sort((a, b) => (b.marketCap ?? -1) - (a.marketCap ?? -1) || a.code.localeCompare(b.code))
+      .slice(0, limit).map(item => ({ code: item.code, name: item.name, market: item.market, marketCap: item.marketCap, source: "전체시장" }));
+  }
+  if (mode !== "themes" && !state.liquid.length) {
+    $("analystProgressText").textContent = "KIS 거래대금 상위 종목 목록 조회 중";
+    state.liquid = (await api("/api/radar/universe")).stocks;
+  }
+  const liquid = state.liquid;
   const source = mode === "themes" ? registered : mode === "liquid" ? liquid.map(item => ({ ...item, source: "거래대금 상위" })) : [...registered, ...liquid.map(item => ({ ...item, source: "거래대금 상위" }))];
-  const limit = Math.max(1, Math.min(80, Number($("analystLimit").value) || 55));
   return [...new Map(source.map(item => [item.code, item])).values()].slice(0, limit);
 }
 async function scan() {
@@ -120,18 +136,14 @@ async function scan() {
     const status = await api("/api/radar/status");
     if (!status.kis) throw new Error("KIS_APP_KEY와 KIS_APP_SECRET 연결이 필요합니다.");
     const mode = $("analystScope").value;
-    if (mode !== "themes") {
-      $("analystProgressText").textContent = "거래대금 상위 종목 목록 조회 중";
-      const data = await api("/api/radar/universe"); state.liquid = data.stocks;
-    }
-    const queue = buildCandidates(mode);
+    const queue = await buildCandidates(mode);
     if (!queue.length) throw new Error("스캔할 종목이 없습니다. 테마 구성 또는 KIS 연결을 확인하세요.");
     $("analystProgressBar").value = 0; $("analystProgressPct").textContent = "0%";
     let nextIndex = 0;
     await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
       while (!state.cancelScan && nextIndex < queue.length) {
         const index = nextIndex++, candidate = queue[index];
-        $("analystProgressText").textContent = `${candidate.name} (${candidate.code}) 조회 중 · ${fetched + 1}/${queue.length}`;
+        $("analystProgressText").textContent = `${candidate.name} (${candidate.code}) 조회 중 · ${fetched}/${queue.length}`;
         try {
           const data = await api(`/api/radar/stocks/${candidate.code}`);
           state.snapshots.set(candidate.code, { ...data.stock, name: data.stock.name === candidate.code ? candidate.name : data.stock.name });
@@ -140,7 +152,7 @@ async function scan() {
         fetched++;
         const pct = Math.round(fetched / queue.length * 100);
         $("analystProgressBar").value = pct; $("analystProgressPct").textContent = `${pct}%`;
-        renderResults(errors);
+        if (fetched % 10 === 0 || fetched === queue.length) renderResults(errors);
       }
     }));
     $("analystProgressText").textContent = `${state.cancelScan ? "중지됨" : "검색 완료"} · 성공 ${completed} · 오류 ${errors.length} · 전체 ${queue.length}`;
