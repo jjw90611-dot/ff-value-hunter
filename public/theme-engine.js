@@ -1,0 +1,75 @@
+const finite = Number.isFinite;
+export const stockKey = stock => `${stock.market}:${stock.code}`;
+export const naverStockUrl = stock => stock.market === "KR" && /^\d{6}$/.test(stock.code) ? `https://m.stock.naver.com/domestic/stock/${stock.code}/total`
+  : stock.market === "US" && /^[A-Z][A-Z0-9-]{0,9}(?:\.[A-Z])?$/.test(stock.code) ? `https://m.stock.naver.com/worldstock/stock/${stock.code}/total` : null;
+
+const clockFormatters = Object.fromEntries(["US", "KR"].map(market => [market, new Intl.DateTimeFormat("en-CA", { timeZone: market === "US" ? "America/New_York" : "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })]));
+const clockCache = {};
+
+export function marketClock(market, now = Date.now()) {
+  if (clockCache[market]?.now === now) return clockCache[market].value;
+  const parts = Object.fromEntries(clockFormatters[market].formatToParts(new Date(now)).map(p => [p.type, p.value]));
+  const value = { date: `${parts.year}-${parts.month}-${parts.day}`, minutes: +parts.hour * 60 + +parts.minute };
+  clockCache[market] = { now, value }; return value;
+}
+
+export function isCompletedSession(date, market, now = Date.now()) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "") || !finite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) return false;
+  const day = new Date(date).getUTCDay(), clock = marketClock(market, now);
+  return day !== 0 && day !== 6 && (date < clock.date || (date === clock.date && clock.minutes >= (market === "US" ? 970 : 940)));
+}
+
+export function mergeThemeRecords(previous = {}, incoming = []) {
+  const result = { ...previous };
+  for (const record of incoming) {
+    if (!record || !["US", "KR"].includes(record.market) || !Array.isArray(record.history)) continue;
+    const key = stockKey(record), old = result[key];
+    if (old && Date.parse(old.fetchedAt) > Date.parse(record.fetchedAt)) continue;
+    // A partial response cannot erase a previously confirmed session.
+    const history = new Map((old?.history || []).map(row => [row.date, row]));
+    for (const row of record.history) if (finite(row.close) && row.close > 0 && /^\d{4}-\d{2}-\d{2}$/.test(row.date)) history.set(row.date, row);
+    result[key] = { ...old, ...record, history: [...history.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8) };
+  }
+  return result;
+}
+
+export function themeMarketSession(records, market, now = Date.now()) {
+  const marketRecords = Object.values(records).filter(r => r.market === market);
+  const dates = marketRecords.flatMap(r => (r.history || []).filter(row => isCompletedSession(row.date, market, now) && row.close > 0).map(row => row.date));
+  const date = dates.sort().at(-1) || null;
+  const checkedAt = Math.max(0, ...marketRecords.map(r => Date.parse(r.fetchedAt)).filter(finite));
+  return { date, stale: !date || now - checkedAt > 36 * 3600000 || Date.parse(marketClock(market, now).date) - Date.parse(date) > 7 * 86400000 };
+}
+
+export function themeStockRow(stock, records, date) {
+  const record = records[stockKey(stock)], history = record?.history || [];
+  const close = history.find(row => row.date === date) || null;
+  const index = close ? history.indexOf(close) : -1, prior = index >= 0 ? history[index + 5] : null;
+  const weekChange = prior?.close > 0 && close?.close > 0 ? (close.close / prior.close - 1) * 100 : null;
+  return { ...stock, record, close, weekChange, url: naverStockUrl(stock) };
+}
+
+export function themeSummary(theme, market, records, session) {
+  const stocks = theme[market.toLowerCase()] || [], rows = stocks.map(s => themeStockRow(s, records, session.date));
+  const confirmed = rows.filter(r => finite(r.close?.changePct)), rising = confirmed.filter(r => r.close.changePct > 0).length;
+  const required = Math.max(2, Math.ceil(stocks.length * .6));
+  const reliable = confirmed.length >= required && !session.stale;
+  const mean = confirmed.length ? confirmed.reduce((sum, r) => sum + r.close.changePct, 0) / confirmed.length : null;
+  const week = confirmed.filter(r => finite(r.weekChange));
+  return { mean, weekMean: week.length >= required ? week.reduce((sum, r) => sum + r.weekChange, 0) / week.length : null,
+    count: confirmed.length, total: stocks.length, rising, breadth: confirmed.length ? rising / confirmed.length : null,
+    reliable, watch: reliable && mean > 0 && rising / confirmed.length >= .5, date: session.date, stale: session.stale, rows };
+}
+
+export function buildThemeView(catalog, records, now = Date.now()) {
+  const sessions = { US: themeMarketSession(records, "US", now), KR: themeMarketSession(records, "KR", now) };
+  const themes = catalog.themes.map(theme => ({ ...theme, US: themeSummary(theme, "US", records, sessions.US), KR: themeSummary(theme, "KR", records, sessions.KR) }));
+  return { sessions, themes, signals: themes.filter(t => t.US.watch).sort((a, b) => b.US.mean - a.US.mean) };
+}
+
+export function filterThemeView(themes, { search = "", sector = "", market = "US", sort = "rise" } = {}) {
+  const term = search.trim().toLowerCase();
+  return themes.filter(t => (!sector || t.sector === sector) && (!term || [t.name, t.sector, ...t.us.flatMap(s => [s.name, s.ticker]), ...t.kr.flatMap(s => [s.name, s.code])].join(" ").toLowerCase().includes(term)))
+    .sort((a, b) => sort === "name" ? a.name.localeCompare(b.name, "ko") : Number(b[market].reliable) - Number(a[market].reliable)
+      || (finite(a[market].mean) && finite(b[market].mean) ? (sort === "fall" ? 1 : -1) * (a[market].mean - b[market].mean) : finite(a[market].mean) ? -1 : finite(b[market].mean) ? 1 : 0) || a.name.localeCompare(b.name, "ko"));
+}

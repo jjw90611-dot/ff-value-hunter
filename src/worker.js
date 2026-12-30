@@ -8,6 +8,7 @@ import quoteSnapshot from "./data/market-quotes.json" with { type: "json" };
 import { fetchPublicQuote } from "./public-quotes.js";
 import { fetchCompanyNews } from "./company-news.js";
 import { fetchResearchProfile } from "./company-research.js";
+import { handleThemes } from "./themes.js";
 
 const KIS_BASE = "https://openapi.koreainvestment.com:9443";
 const DART_BASE = "https://opendart.fss.or.kr/api";
@@ -54,6 +55,8 @@ export default {
       }
 
       assertAccess(request, env);
+
+      if (url.pathname === "/api/themes" || url.pathname.startsWith("/api/themes/")) return handleThemes(request);
 
       if (url.pathname.startsWith("/api/screener/")) {
         return handleScreener(request, env, {

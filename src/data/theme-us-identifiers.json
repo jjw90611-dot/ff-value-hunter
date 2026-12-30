@@ -1,0 +1,777 @@
+{
+  "NVDA": {
+    "code": "NVDA.O",
+    "name": "엔비디아",
+    "exchange": "NASDAQ"
+  },
+  "AVGO": {
+    "code": "AVGO.O",
+    "name": "브로드컴",
+    "exchange": "NASDAQ"
+  },
+  "AMD": {
+    "code": "AMD.O",
+    "name": "AMD(어드밴스드 마이크로 디바이시스)",
+    "exchange": "NASDAQ"
+  },
+  "MRVL": {
+    "code": "MRVL.O",
+    "name": "마벨 테크놀로지 그룹",
+    "exchange": "NASDAQ"
+  },
+  "SNDK": {
+    "code": "SNDK.O",
+    "name": "샌디스크",
+    "exchange": "NASDAQ"
+  },
+  "MU": {
+    "code": "MU.O",
+    "name": "마이크론 테크놀로지",
+    "exchange": "NASDAQ"
+  },
+  "WDC": {
+    "code": "WDC.O",
+    "name": "웨스턴 디지털",
+    "exchange": "NASDAQ"
+  },
+  "AMAT": {
+    "code": "AMAT.O",
+    "name": "어플라이드 머티어리얼즈",
+    "exchange": "NASDAQ"
+  },
+  "LRCX": {
+    "code": "LRCX.O",
+    "name": "램 리서치",
+    "exchange": "NASDAQ"
+  },
+  "KLAC": {
+    "code": "KLAC.O",
+    "name": "KLA",
+    "exchange": "NASDAQ"
+  },
+  "ASML": {
+    "code": "ASML.O",
+    "name": "ASML 홀딩 ADR",
+    "exchange": "NASDAQ"
+  },
+  "TSM": {
+    "code": "TSM",
+    "name": "TSMC ADR",
+    "exchange": "NYSE"
+  },
+  "GFS": {
+    "code": "GFS.O",
+    "name": "글로벌파운드리",
+    "exchange": "NASDAQ"
+  },
+  "ARM": {
+    "code": "ARM.O",
+    "name": "암 홀딩스 ADR",
+    "exchange": "NASDAQ"
+  },
+  "QCOM": {
+    "code": "QCOM.O",
+    "name": "퀄컴",
+    "exchange": "NASDAQ"
+  },
+  "AMKR": {
+    "code": "AMKR.O",
+    "name": "앰코 테크놀로지",
+    "exchange": "NASDAQ"
+  },
+  "TER": {
+    "code": "TER.O",
+    "name": "테라다인",
+    "exchange": "NASDAQ"
+  },
+  "COHU": {
+    "code": "COHU.O",
+    "name": "코후",
+    "exchange": "NASDAQ"
+  },
+  "PLTR": {
+    "code": "PLTR.O",
+    "name": "팔란티어 테크놀로지스",
+    "exchange": "NASDAQ"
+  },
+  "MSFT": {
+    "code": "MSFT.O",
+    "name": "마이크로소프트",
+    "exchange": "NASDAQ"
+  },
+  "GOOGL": {
+    "code": "GOOGL.O",
+    "name": "알파벳 Class A",
+    "exchange": "NASDAQ"
+  },
+  "AMZN": {
+    "code": "AMZN.O",
+    "name": "아마존닷컴",
+    "exchange": "NASDAQ"
+  },
+  "ADBE": {
+    "code": "ADBE.O",
+    "name": "어도비",
+    "exchange": "NASDAQ"
+  },
+  "ORCL": {
+    "code": "ORCL.K",
+    "name": "오라클",
+    "exchange": "NYSE"
+  },
+  "CRWD": {
+    "code": "CRWD.O",
+    "name": "크라우드 스트라이크 홀딩스",
+    "exchange": "NASDAQ"
+  },
+  "SNOW": {
+    "code": "SNOW.K",
+    "name": "스노우플레이크",
+    "exchange": "NYSE"
+  },
+  "PANW": {
+    "code": "PANW.O",
+    "name": "팔로 알토 네트웍스",
+    "exchange": "NASDAQ"
+  },
+  "ZS": {
+    "code": "ZS.O",
+    "name": "지스케일러",
+    "exchange": "NASDAQ"
+  },
+  "FTNT": {
+    "code": "FTNT.O",
+    "name": "포티넷",
+    "exchange": "NASDAQ"
+  },
+  "S": {
+    "code": "S",
+    "name": "센티넬원",
+    "exchange": "NYSE"
+  },
+  "IONQ": {
+    "code": "IONQ.K",
+    "name": "아이온큐",
+    "exchange": "NYSE"
+  },
+  "RGTI": {
+    "code": "RGTI.O",
+    "name": "리게티 컴퓨팅",
+    "exchange": "NASDAQ"
+  },
+  "QBTS": {
+    "code": "QBTS.O",
+    "name": "디 웨이브 퀀텀",
+    "exchange": "NASDAQ"
+  },
+  "CSCO": {
+    "code": "CSCO.O",
+    "name": "시스코 시스템즈",
+    "exchange": "NASDAQ"
+  },
+  "IBM": {
+    "code": "IBM",
+    "name": "IBM",
+    "exchange": "NYSE"
+  },
+  "ANET": {
+    "code": "ANET.K",
+    "name": "아리스타 네트웍스",
+    "exchange": "NYSE"
+  },
+  "T": {
+    "code": "T",
+    "name": "AT&T",
+    "exchange": "NYSE"
+  },
+  "VZ": {
+    "code": "VZ",
+    "name": "버라이존",
+    "exchange": "NYSE"
+  },
+  "ROK": {
+    "code": "ROK",
+    "name": "로크웰 오토메이션",
+    "exchange": "NYSE"
+  },
+  "ISRG": {
+    "code": "ISRG.O",
+    "name": "인튜이티브 서지컬",
+    "exchange": "NASDAQ"
+  },
+  "SYM": {
+    "code": "SYM.O",
+    "name": "심보틱",
+    "exchange": "NASDAQ"
+  },
+  "TSLA": {
+    "code": "TSLA.O",
+    "name": "테슬라",
+    "exchange": "NASDAQ"
+  },
+  "GM": {
+    "code": "GM.O",
+    "name": "제너럴 모터스 컴퍼니",
+    "exchange": "NASDAQ"
+  },
+  "F": {
+    "code": "F",
+    "name": "포드 모터",
+    "exchange": "NYSE"
+  },
+  "RIVN": {
+    "code": "RIVN.O",
+    "name": "리비안 오토모티브",
+    "exchange": "NASDAQ"
+  },
+  "MBLY": {
+    "code": "MBLY.O",
+    "name": "모빌아이 글로벌",
+    "exchange": "NASDAQ"
+  },
+  "ALB": {
+    "code": "ALB",
+    "name": "앨버말",
+    "exchange": "NYSE"
+  },
+  "QS": {
+    "code": "QS.O",
+    "name": "퀀텀스케이프",
+    "exchange": "NASDAQ"
+  },
+  "SLDP": {
+    "code": "SLDP.O",
+    "name": "솔리드 파워",
+    "exchange": "NASDAQ"
+  },
+  "VRT": {
+    "code": "VRT",
+    "name": "버티브 홀딩스",
+    "exchange": "NYSE"
+  },
+  "EQIX": {
+    "code": "EQIX.O",
+    "name": "이퀴닉스",
+    "exchange": "NASDAQ"
+  },
+  "SMCI": {
+    "code": "SMCI.O",
+    "name": "슈퍼 마이크로 컴퓨터",
+    "exchange": "NASDAQ"
+  },
+  "DLR": {
+    "code": "DLR",
+    "name": "디지털 리얼티 트러스트",
+    "exchange": "NYSE"
+  },
+  "TT": {
+    "code": "TT",
+    "name": "트레인 테크놀로지",
+    "exchange": "NYSE"
+  },
+  "GEV": {
+    "code": "GEV",
+    "name": "GE 버노바",
+    "exchange": "NYSE"
+  },
+  "CARR": {
+    "code": "CARR.K",
+    "name": "캐리어 글로벌",
+    "exchange": "NYSE"
+  },
+  "JCI": {
+    "code": "JCI",
+    "name": "존슨 컨트롤스 인터내셔널",
+    "exchange": "NYSE"
+  },
+  "PWR": {
+    "code": "PWR",
+    "name": "콴타 서비스",
+    "exchange": "NYSE"
+  },
+  "HUBB": {
+    "code": "HUBB.K",
+    "name": "허벨",
+    "exchange": "NYSE"
+  },
+  "ETN": {
+    "code": "ETN",
+    "name": "이튼",
+    "exchange": "NYSE"
+  },
+  "CCJ": {
+    "code": "CCJ",
+    "name": "카메코",
+    "exchange": "NYSE"
+  },
+  "CEG": {
+    "code": "CEG.O",
+    "name": "콘스텔레이션 에너지",
+    "exchange": "NASDAQ"
+  },
+  "BWXT": {
+    "code": "BWXT.K",
+    "name": "BWX 테크놀로지스",
+    "exchange": "NYSE"
+  },
+  "OKLO": {
+    "code": "OKLO.K",
+    "name": "오클로",
+    "exchange": "NYSE"
+  },
+  "SMR": {
+    "code": "SMR",
+    "name": "뉴스케일 파워",
+    "exchange": "NYSE"
+  },
+  "FSLR": {
+    "code": "FSLR.O",
+    "name": "퍼스트 솔라",
+    "exchange": "NASDAQ"
+  },
+  "ENPH": {
+    "code": "ENPH.O",
+    "name": "인페이즈 에너지",
+    "exchange": "NASDAQ"
+  },
+  "NXT": {
+    "code": "NXT.O",
+    "name": "넥스트파워",
+    "exchange": "NASDAQ"
+  },
+  "NEE": {
+    "code": "NEE",
+    "name": "넥스트에라 에너지",
+    "exchange": "NYSE"
+  },
+  "BE": {
+    "code": "BE",
+    "name": "블룸 에너지",
+    "exchange": "NYSE"
+  },
+  "BEP": {
+    "code": "BEP",
+    "name": "Brookfield Renewable Partners LP",
+    "exchange": "NYSE"
+  },
+  "PLUG": {
+    "code": "PLUG.O",
+    "name": "플러그 파워",
+    "exchange": "NASDAQ"
+  },
+  "APD": {
+    "code": "APD",
+    "name": "에어 프로덕츠 앤 케미컬스",
+    "exchange": "NYSE"
+  },
+  "FLNC": {
+    "code": "FLNC.O",
+    "name": "플루언스 에너지",
+    "exchange": "NASDAQ"
+  },
+  "EOSE": {
+    "code": "EOSE.O",
+    "name": "이오스 에너지 엔터프라이시스",
+    "exchange": "NASDAQ"
+  },
+  "CVX": {
+    "code": "CVX",
+    "name": "셰브론",
+    "exchange": "NYSE"
+  },
+  "LNG": {
+    "code": "LNG",
+    "name": "셰니어 에너지",
+    "exchange": "NYSE"
+  },
+  "XOM": {
+    "code": "XOM",
+    "name": "엑슨모빌 홀딩스",
+    "exchange": "NYSE"
+  },
+  "ASTS": {
+    "code": "ASTS.O",
+    "name": "AST 스페이스모바일",
+    "exchange": "NASDAQ"
+  },
+  "RKLB": {
+    "code": "RKLB.O",
+    "name": "로켓 랩",
+    "exchange": "NASDAQ"
+  },
+  "SLB": {
+    "code": "SLB",
+    "name": "SLB",
+    "exchange": "NYSE"
+  },
+  "LMT": {
+    "code": "LMT",
+    "name": "록히드 마틴",
+    "exchange": "NYSE"
+  },
+  "LUNR": {
+    "code": "LUNR.O",
+    "name": "인튜이티브 머신스",
+    "exchange": "NASDAQ"
+  },
+  "GSAT": {
+    "code": "GSAT.O",
+    "name": "글로벌스타",
+    "exchange": "NASDAQ"
+  },
+  "NOC": {
+    "code": "NOC",
+    "name": "노스롭 그루만",
+    "exchange": "NYSE"
+  },
+  "AVAV": {
+    "code": "AVAV.O",
+    "name": "에어로바이런먼트",
+    "exchange": "NASDAQ"
+  },
+  "RTX": {
+    "code": "RTX",
+    "name": "RTX",
+    "exchange": "NYSE"
+  },
+  "GD": {
+    "code": "GD",
+    "name": "제너럴 다이내믹스",
+    "exchange": "NYSE"
+  },
+  "HII": {
+    "code": "HII",
+    "name": "헌팅턴 잉걸스 인더스트리즈",
+    "exchange": "NYSE"
+  },
+  "WFRD": {
+    "code": "WFRD.O",
+    "name": "웨더포드 인터내셔널",
+    "exchange": "NASDAQ"
+  },
+  "ZIM": {
+    "code": "ZIM",
+    "name": "ZIM 인티그레이티드 시핑 서비시스",
+    "exchange": "NYSE"
+  },
+  "STNG": {
+    "code": "STNG.K",
+    "name": "스콜피오 탱커스",
+    "exchange": "NYSE"
+  },
+  "FRO": {
+    "code": "FRO",
+    "name": "프론트라인",
+    "exchange": "NYSE"
+  },
+  "SBLK": {
+    "code": "SBLK.O",
+    "name": "스타 벌크 캐리어스",
+    "exchange": "NASDAQ"
+  },
+  "UAL": {
+    "code": "UAL.O",
+    "name": "유나이티드 에어라인스 홀딩스",
+    "exchange": "NASDAQ"
+  },
+  "DAL": {
+    "code": "DAL",
+    "name": "델타 에어라인스",
+    "exchange": "NYSE"
+  },
+  "BKNG": {
+    "code": "BKNG.O",
+    "name": "부킹 홀딩스",
+    "exchange": "NASDAQ"
+  },
+  "REGN": {
+    "code": "REGN.O",
+    "name": "리제네론 파마슈티컬스",
+    "exchange": "NASDAQ"
+  },
+  "ABNB": {
+    "code": "ABNB.O",
+    "name": "에어비앤비",
+    "exchange": "NASDAQ"
+  },
+  "TMO": {
+    "code": "TMO",
+    "name": "써모 피셔 사이언티픽",
+    "exchange": "NYSE"
+  },
+  "MRNA": {
+    "code": "MRNA.O",
+    "name": "모더나",
+    "exchange": "NASDAQ"
+  },
+  "VRTX": {
+    "code": "VRTX.O",
+    "name": "버텍스 파마슈티컬",
+    "exchange": "NASDAQ"
+  },
+  "VKTX": {
+    "code": "VKTX.O",
+    "name": "바이킹 테라퓨틱스",
+    "exchange": "NASDAQ"
+  },
+  "LLY": {
+    "code": "LLY",
+    "name": "일라이 릴리",
+    "exchange": "NYSE"
+  },
+  "NVO": {
+    "code": "NVO",
+    "name": "노보 노디스크 ADR",
+    "exchange": "NYSE"
+  },
+  "BSX": {
+    "code": "BSX",
+    "name": "보스턴 사이언티픽",
+    "exchange": "NYSE"
+  },
+  "SYK": {
+    "code": "SYK",
+    "name": "스트라이커",
+    "exchange": "NYSE"
+  },
+  "MDT": {
+    "code": "MDT",
+    "name": "메드트로닉",
+    "exchange": "NYSE"
+  },
+  "FCX": {
+    "code": "FCX",
+    "name": "프리포트 맥모란",
+    "exchange": "NYSE"
+  },
+  "SCCO": {
+    "code": "SCCO.K",
+    "name": "서던 코퍼",
+    "exchange": "NYSE"
+  },
+  "TECK": {
+    "code": "TECK.K",
+    "name": "텍 리소스",
+    "exchange": "NYSE"
+  },
+  "NUE": {
+    "code": "NUE",
+    "name": "뉴코",
+    "exchange": "NYSE"
+  },
+  "STLD": {
+    "code": "STLD.O",
+    "name": "스틸 다이내믹스",
+    "exchange": "NASDAQ"
+  },
+  "CLF": {
+    "code": "CLF",
+    "name": "클리블랜드-클리프스",
+    "exchange": "NYSE"
+  },
+  "SQM": {
+    "code": "SQM",
+    "name": "소시에다드 퀴미카 B ADR",
+    "exchange": "NYSE"
+  },
+  "LAC": {
+    "code": "LAC",
+    "name": "리튬 아메리카스",
+    "exchange": "NYSE"
+  },
+  "DE": {
+    "code": "DE",
+    "name": "디어",
+    "exchange": "NYSE"
+  },
+  "MOS": {
+    "code": "MOS",
+    "name": "모자이크",
+    "exchange": "NYSE"
+  },
+  "CF": {
+    "code": "CF",
+    "name": "CF 인더스트리스 홀딩스",
+    "exchange": "NYSE"
+  },
+  "NTR": {
+    "code": "NTR",
+    "name": "뉴트리엔",
+    "exchange": "NYSE"
+  },
+  "BAC": {
+    "code": "BAC",
+    "name": "뱅크오브아메리카",
+    "exchange": "NYSE"
+  },
+  "JPM": {
+    "code": "JPM",
+    "name": "제이피모간체이스",
+    "exchange": "NYSE"
+  },
+  "WFC": {
+    "code": "WFC",
+    "name": "웰스파고",
+    "exchange": "NYSE"
+  },
+  "PGR": {
+    "code": "PGR",
+    "name": "프로그레시브",
+    "exchange": "NYSE"
+  },
+  "C": {
+    "code": "C",
+    "name": "씨티그룹",
+    "exchange": "NYSE"
+  },
+  "TRV": {
+    "code": "TRV",
+    "name": "트래블러스 컴퍼니스",
+    "exchange": "NYSE"
+  },
+  "AFL": {
+    "code": "AFL",
+    "name": "애플랙",
+    "exchange": "NYSE"
+  },
+  "MET": {
+    "code": "MET",
+    "name": "메트라이프",
+    "exchange": "NYSE"
+  },
+  "V": {
+    "code": "V",
+    "name": "비자",
+    "exchange": "NYSE"
+  },
+  "MA": {
+    "code": "MA",
+    "name": "마스터카드",
+    "exchange": "NYSE"
+  },
+  "PYPL": {
+    "code": "PYPL.O",
+    "name": "페이팔 홀딩스",
+    "exchange": "NASDAQ"
+  },
+  "SOFI": {
+    "code": "SOFI.O",
+    "name": "소파이 테크놀로지스",
+    "exchange": "NASDAQ"
+  },
+  "MSTR": {
+    "code": "MSTR.O",
+    "name": "스트래티지",
+    "exchange": "NASDAQ"
+  },
+  "COIN": {
+    "code": "COIN.O",
+    "name": "코인베이스 글로벌",
+    "exchange": "NASDAQ"
+  },
+  "MARA": {
+    "code": "MARA.O",
+    "name": "마라 홀딩스",
+    "exchange": "NASDAQ"
+  },
+  "EL": {
+    "code": "EL",
+    "name": "에스티 로더",
+    "exchange": "NYSE"
+  },
+  "ELF": {
+    "code": "ELF",
+    "name": "엘프 뷰티",
+    "exchange": "NYSE"
+  },
+  "ULTA": {
+    "code": "ULTA.O",
+    "name": "울타 뷰티",
+    "exchange": "NASDAQ"
+  },
+  "PEP": {
+    "code": "PEP.O",
+    "name": "펩시코",
+    "exchange": "NASDAQ"
+  },
+  "KO": {
+    "code": "KO",
+    "name": "코카콜라",
+    "exchange": "NYSE"
+  },
+  "MDLZ": {
+    "code": "MDLZ.O",
+    "name": "몬덜리즈 인터내셔널",
+    "exchange": "NASDAQ"
+  },
+  "GIS": {
+    "code": "GIS",
+    "name": "제너럴 밀즈",
+    "exchange": "NYSE"
+  },
+  "WMT": {
+    "code": "WMT.O",
+    "name": "월마트",
+    "exchange": "NASDAQ"
+  },
+  "COST": {
+    "code": "COST.O",
+    "name": "코스트코 홀세일",
+    "exchange": "NASDAQ"
+  },
+  "CPNG": {
+    "code": "CPNG.K",
+    "name": "쿠팡",
+    "exchange": "NYSE"
+  },
+  "U": {
+    "code": "U",
+    "name": "유니티소프트웨어",
+    "exchange": "NYSE"
+  },
+  "TTWO": {
+    "code": "TTWO.O",
+    "name": "테이크-투 인터랙티브 소프트웨어",
+    "exchange": "NASDAQ"
+  },
+  "RBLX": {
+    "code": "RBLX.K",
+    "name": "로블록스",
+    "exchange": "NYSE"
+  },
+  "NFLX": {
+    "code": "NFLX.O",
+    "name": "넷플릭스",
+    "exchange": "NASDAQ"
+  },
+  "DIS": {
+    "code": "DIS",
+    "name": "월트 디즈니",
+    "exchange": "NYSE"
+  },
+  "SPOT": {
+    "code": "SPOT.K",
+    "name": "스포티파이 테크놀러지",
+    "exchange": "NYSE"
+  },
+  "LYV": {
+    "code": "LYV",
+    "name": "라이브 네이션 엔터테인먼트",
+    "exchange": "NYSE"
+  },
+  "CAT": {
+    "code": "CAT",
+    "name": "캐터필러",
+    "exchange": "NYSE"
+  },
+  "URI": {
+    "code": "URI",
+    "name": "유나이티드 렌탈스",
+    "exchange": "NYSE"
+  },
+  "VMC": {
+    "code": "VMC",
+    "name": "벌칸 머티리얼스",
+    "exchange": "NYSE"
+  }
+}

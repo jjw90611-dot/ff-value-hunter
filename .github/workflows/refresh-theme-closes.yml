@@ -1,0 +1,33 @@
+name: Refresh Korean and US theme closes
+on:
+  schedule:
+    - cron: '10 22 * * 1-5'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: refresh-theme-closes
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run themes:update
+      - run: npm test
+      - name: Commit verified closing prices
+        shell: bash
+        run: |
+          git add src/data/theme-closes.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh Korean and US theme closing prices"
+          git pull --rebase origin main
+          git push

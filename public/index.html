@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="https://hangeul.pstatic.net/hangeul_static/css/nanum-barun-gothic.css" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/radar.css" />
+  <link rel="stylesheet" href="/themes.css" />
 </head>
 <body>
   <div class="page-glow page-glow-a"></div>
@@ -30,6 +31,7 @@
     <div class="workspace-tabs" role="tablist" aria-label="분석 도구 선택">
       <button id="valueTab" role="tab" aria-selected="true" aria-controls="valuePanel" tabindex="0">FF Value Hunter <small>가치투자 · 기업 검증</small></button>
       <button id="radarTab" role="tab" aria-selected="false" aria-controls="radarPanel" tabindex="-1">AI STOCK RADAR <small>테마 · 수급 · 모멘텀</small></button>
+      <button id="themesTab" role="tab" aria-selected="false" aria-controls="themesPanel" tabindex="-1">테마주 분석 <small>미국 종가 → 한국 연결</small></button>
       <button id="analystTab" role="tab" aria-selected="false" aria-controls="analystPanel" tabindex="-1">종목 분석기 <small>수급 테마 · 3인 분석</small></button>
     </div>
     <details class="access-drawer">
@@ -301,6 +303,7 @@
     </div>
     <section id="radarPanel" role="tabpanel" aria-labelledby="radarTab" hidden></section>
     <section id="analystPanel" role="tabpanel" aria-labelledby="analystTab" hidden></section>
+    <section id="themesPanel" role="tabpanel" aria-labelledby="themesTab" hidden></section>
     <footer>
       <div class="brand footer-brand"><span class="brand-mark">FF</span><span class="brand-copy"><b>Value Hunter</b><small>산업 → 기업 → Evidence Gate → 기업 검증</small></span></div>
       <p>기업 선별을 돕는 개인용 가치투자 도구 · 자동주문 기능 없음 · 시장 데이터 일부는 KRX 통계정보 활용 · v1.1</p>
@@ -309,5 +312,6 @@
   <script src="/app.js" type="module"></script>
   <script src="/radar.js" type="module"></script>
   <script src="/analyst.js" type="module"></script>
+  <script src="/themes.js" type="module"></script>
 </body>
 </html>

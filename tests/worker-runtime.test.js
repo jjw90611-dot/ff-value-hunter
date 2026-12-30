@@ -6,6 +6,7 @@ import { cumulativeIncome } from "./screener-fixtures.js";
 import basic from "./data/naver-basic-195500-20261210.json" with { type: "json" };
 import integration from "./data/naver-integration-195500-20261210.json" with { type: "json" };
 import quoteSnapshot from "../src/data/market-quotes.json" with { type: "json" };
+import themeCloses from "../src/data/theme-closes.json" with { type: "json" };
 
 test("Cloudflare runtime keeps discovery usable with broken ratios and reuses detailed evidence cache", async () => {
   const { outputFiles } = await build({ entryPoints: ["src/worker.js"], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022" });
@@ -40,6 +41,32 @@ test("Cloudflare runtime keeps discovery usable with broken ratios and reuses de
     const count = calls.length, cached = await scan(true);
     assert.equal(calls.length, count); assert.ok(cached.records.every(row => row.cacheHits >= 3));
     assert.ok(!JSON.stringify(first).includes("runtime-regression-secret"));
+  } finally { await mf.dispose(); }
+});
+
+test("the Cloudflare theme route serves saved closes, refreshes both countries and keeps the private key off public requests", async () => {
+  const { outputFiles } = await build({ entryPoints: ["src/worker.js"], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022" });
+  let reads = 0;
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    name: "theme-closes-runtime", modules: true, script: outputFiles[0].text, compatibilityDate: "2026-09-08", cf: false,
+    bindings: { APP_ACCESS_KEY: "theme-runtime-access" },
+    outboundService: async request => {
+      const url = new URL(request.url); reads++;
+      assert.ok(["api.stock.naver.com", "m.stock.naver.com"].includes(url.hostname));
+      assert.equal(request.headers.get("x-app-key"), null);
+      const code = url.pathname.split("/").at(-2), market = code === "005930" ? "KR" : "US";
+      return Response.json(themeCloses.records[`${market}:${code}`].history.map(row => ({ localTradedAt: row.date, closePrice: String(row.close), fluctuationsRatio: String(row.changePct) })));
+    },
+  }));
+  try {
+    const headers = { "x-app-key": "theme-runtime-access", "content-type": "application/json" };
+    assert.equal((await mf.dispatchFetch("https://test.invalid/api/themes")).status, 401);
+    const index = await (await mf.dispatchFetch("https://test.invalid/api/themes", { headers })).json();
+    assert.equal(index.catalog.themes.length, 45); assert.ok(index.snapshot.available >= 300); assert.equal(reads, 0);
+    const refresh = () => mf.dispatchFetch("https://test.invalid/api/themes/quotes", { method: "POST", headers, body: JSON.stringify({ codes: ["US:NVDA.O", "KR:005930"] }) });
+    const first = await (await refresh()).json();
+    assert.equal(first.records.length, 2); assert.equal(first.failures.length, 0); assert.equal(reads, 2);
+    const second = await (await refresh()).json(); assert.equal(reads, 2); assert.ok(second.records.every(r => r.cached));
   } finally { await mf.dispose(); }
 });
 
