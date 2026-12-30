@@ -117,21 +117,23 @@ const marketScreener = initScreener({
   onCompany(stock) { showTab("value"); window.dispatchEvent(new CustomEvent("radar:open-value-stock", { detail: stock })); },
 });
 function showTab(tab, updateHash = true) {
-  const active = ["value", "radar", "themes", "analyst"].includes(tab) ? tab : "value";
-  for (const id of ["value", "radar", "themes", "analyst"]) { $(`${id}Panel`).hidden = active !== id; $(`${id}Tab`).setAttribute("aria-selected", String(id === active)); $(`${id}Tab`).tabIndex = id === active ? 0 : -1; }
+  const active = ["value", "radar", "themes", "analyst", "charts"].includes(tab) ? tab : "value";
+  for (const id of ["value", "radar", "themes", "analyst", "charts"]) { $(`${id}Panel`).hidden = active !== id; $(`${id}Tab`).setAttribute("aria-selected", String(id === active)); $(`${id}Tab`).tabIndex = id === active ? 0 : -1; }
   if (updateHash) history.replaceState(null, "", active === "value" ? "#top" : `#${active}`);
   if (active === "radar" && !state.initialized) { state.initialized = true; initialize().catch(error => message(error.message, true)); }
   if (active === "analyst") window.dispatchEvent(new Event("ff:analyst-open"));
   if (active === "themes") window.dispatchEvent(new Event("ff:themes-open"));
+  if (active === "charts") window.dispatchEvent(new Event("ff:charts-open"));
 }
 $("valueTab").addEventListener("click", () => showTab("value"));
 $("radarTab").addEventListener("click", () => showTab("radar"));
 $("analystTab").addEventListener("click", () => showTab("analyst"));
 $("themesTab").addEventListener("click", () => showTab("themes"));
+$("chartsTab").addEventListener("click", () => showTab("charts"));
 document.querySelector(".workspace-tabs").addEventListener("keydown", event => {
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
-  const tabs = ["value", "radar", "themes", "analyst"], current = tabs.findIndex(id => $(`${id}Tab`).getAttribute("aria-selected") === "true");
+  const tabs = ["value", "radar", "themes", "analyst", "charts"], current = tabs.findIndex(id => $(`${id}Tab`).getAttribute("aria-selected") === "true");
   const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (current + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
   showTab(tabs[next]); $(`${tabs[next]}Tab`).focus();
 });

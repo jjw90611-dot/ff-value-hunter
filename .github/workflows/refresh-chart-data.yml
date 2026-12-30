@@ -1,0 +1,33 @@
+name: Refresh whole-market daily charts and investor flows
+on:
+  schedule:
+    - cron: '30 12 * * 1-5'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: refresh-chart-data
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run charts:update
+      - run: npm test
+      - name: Commit whole-market chart analysis
+        shell: bash
+        run: |
+          git add src/data/chart-universe.json src/data/chart-summary.json public/chart-data
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh whole-market charts and daily investor flows"
+          git pull --rebase origin main
+          git push

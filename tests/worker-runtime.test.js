@@ -7,6 +7,33 @@ import basic from "./data/naver-basic-195500-20261210.json" with { type: "json" 
 import integration from "./data/naver-integration-195500-20261210.json" with { type: "json" };
 import quoteSnapshot from "../src/data/market-quotes.json" with { type: "json" };
 import themeCloses from "../src/data/theme-closes.json" with { type: "json" };
+import { readFile } from "node:fs/promises";
+import { chartShard } from "../public/chart-engine.js";
+
+test("Cloudflare chart routes read stored shards without outbound traffic and isolate KIS gross-volume requests", async () => {
+  const { outputFiles } = await build({ entryPoints: ["src/worker.js"], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022" });
+  let upstream = 0, assetReads = 0;
+  const code = "005930", shard = JSON.parse(await readFile(new URL(`../public/chart-data/${chartShard(code)}`, import.meta.url), "utf8"));
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    name: "chart-runtime", modules: true, script: outputFiles[0].text, compatibilityDate: "2026-09-08", cf: false,
+    bindings: { APP_ACCESS_KEY: "chart-runtime-access", KIS_APP_KEY: "chart-runtime-kis-key", KIS_APP_SECRET: "chart-runtime-kis-secret" },
+    serviceBindings: { ASSETS: async request => { assetReads++; assert.equal(new URL(request.url).pathname, `/chart-data/${chartShard(code)}`); assert.equal(request.headers.get("x-app-key"), null); return Response.json(shard); } },
+    outboundService: async request => {
+      upstream++; const url = new URL(request.url); assert.equal(url.origin, "https://openapi.koreainvestment.com:9443"); assert.equal(request.headers.get("x-app-key"), null);
+      if (url.pathname === "/oauth2/tokenP") return Response.json({ access_token: "chart-runtime-token", expires_in: 86400 });
+      assert.ok(url.pathname.endsWith("inquire-investor")); assert.equal(url.searchParams.get("FID_INPUT_ISCD"), code);
+      return Response.json({ rt_cd: "0", output: [{ stck_bsop_date: "20261229", frgn_shnu_vol: "1,000", frgn_seln_vol: "300", orgn_shnu_vol: "900", orgn_seln_vol: "200" }] });
+    },
+  }));
+  try {
+    const headers = { "x-app-key": "chart-runtime-access" };
+    assert.equal((await mf.dispatchFetch("https://test.invalid/api/charts")).status, 401);
+    const index = await (await mf.dispatchFetch("https://test.invalid/api/charts", { headers })).json(); assert.ok(index.directory.stocks.length > 2700); assert.equal(upstream, 0);
+    const detail = await (await mf.dispatchFetch(`https://test.invalid/api/charts/stock?code=${code}`, { headers })).json(); assert.equal(detail.record.code, code); assert.ok(detail.record.bars.length >= 65); assert.equal(upstream, 0); assert.equal(assetReads, 1);
+    const gross = await (await mf.dispatchFetch(`https://test.invalid/api/charts/investors?code=${code}`, { headers })).json(); assert.equal(gross.available, true); assert.equal(gross.rows[0].foreignBuy, 1000); assert.equal(gross.rows[0].foreignSell, 300); assert.equal(upstream, 2);
+    assert.ok(!JSON.stringify(gross).includes("runtime-kis"));
+  } finally { await mf.dispose(); }
+});
 
 test("Cloudflare runtime keeps discovery usable with broken ratios and reuses detailed evidence cache", async () => {
   const { outputFiles } = await build({ entryPoints: ["src/worker.js"], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022" });

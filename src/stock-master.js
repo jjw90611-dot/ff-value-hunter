@@ -1,6 +1,6 @@
 const MASTER_BASE = "https://new.real.download.dws.co.kr/common/master";
 
-export async function fetchMasterMarket(market, fetcher = fetch) {
+export async function fetchMasterMarket(market, fetcher = fetch, options = {}) {
   const isKospi = market === "kospi";
   const url = `${MASTER_BASE}/${market}_code.mst.zip`;
   const res = await fetcher(url, { headers: { "user-agent": "FF-Value-Hunter/1.1" }, signal: AbortSignal.timeout(15000) });
@@ -10,7 +10,7 @@ export async function fetchMasterMarket(market, fetcher = fetch) {
   let decoder;
   try { decoder = new TextDecoder("euc-kr"); } catch { decoder = new TextDecoder("utf-8"); }
   const text = decoder.decode(mstBytes);
-  return parseMasterText(text, isKospi ? "KOSPI" : "KOSDAQ");
+  return parseMasterText(text, isKospi ? "KOSPI" : "KOSDAQ", options);
 }
 
 async function unzipMstFile(bytes) {
@@ -94,7 +94,7 @@ const KOSDAQ_WIDTHS = [
   1,1,
 ];
 
-export function parseMasterText(text, market) {
+export function parseMasterText(text, market, options = {}) {
   const widths = market === "KOSPI" ? KOSPI_WIDTHS : KOSDAQ_WIDTHS;
   // 공식 파서는 줄바꿈을 포함해 KOSPI 228/KOSDAQ 222자를 자릅니다. 여기서는 줄바꿈 제거 후 처리하므로 실제 고정폭 합(227/221)을 사용합니다.
   const fixedLength = widths.reduce((sum, width) => sum + width, 0);
@@ -105,7 +105,7 @@ export function parseMasterText(text, market) {
     const head = line.slice(0, line.length - fixedLength);
     const tail = line.slice(-fixedLength);
     const codeRaw = head.slice(0, 9).trim();
-    const codeMatch = codeRaw.match(/\d{6}/);
+    const codeMatch = codeRaw.match(options.allowAlphanumeric ? /\d{4}[A-Z0-9]{2}/ : /\d{6}/);
     const code = codeMatch ? codeMatch[0] : "";
     if (!code) continue;
     const name = head.slice(21).trim();

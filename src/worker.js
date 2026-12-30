@@ -9,6 +9,7 @@ import { fetchPublicQuote } from "./public-quotes.js";
 import { fetchCompanyNews } from "./company-news.js";
 import { fetchResearchProfile } from "./company-research.js";
 import { handleThemes } from "./themes.js";
+import { handleCharts } from "./charts.js";
 
 const KIS_BASE = "https://openapi.koreainvestment.com:9443";
 const DART_BASE = "https://opendart.fss.or.kr/api";
@@ -55,6 +56,8 @@ export default {
       }
 
       assertAccess(request, env);
+
+      if (url.pathname === "/api/charts" || url.pathname.startsWith("/api/charts/")) return handleCharts(request, env, { kisInvestor });
 
       if (url.pathname === "/api/themes" || url.pathname.startsWith("/api/themes/")) return handleThemes(request);
 
