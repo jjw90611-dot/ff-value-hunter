@@ -1,5 +1,7 @@
 import universe from "./data/stock-universe.json" with { type: "json" };
 import identifiers from "./data/theme-us-identifiers.json" with { type: "json" };
+import judal from "./data/judal-themes.json" with { type: "json" };
+import research from "./data/theme-research.json" with { type: "json" };
 
 const names = new Map(universe.stocks.map(stock => [stock.code, stock.name]));
 const us = list => list.map(([code, name, role]) => {
@@ -10,7 +12,7 @@ const kr = list => list.map(([code, role]) => ({ market: "KR", code, ticker: cod
 const theme = (id, name, sector, connection, american, korean) => ({ id, name, sector, connection, us: us(american), kr: kr(korean) });
 
 // An editorial industry map, independent of price rankings. Membership is not a supply contract or a return forecast.
-export const THEME_CATALOG = {
+export const THEME_BRIDGES = {
   version: 1, updatedAt: "2026-12-30", methodology: "사업 분야와 가치사슬을 기준으로 직접 구성한 대표 종목 목록. 전체 상장 종목이나 테마 전수를 의미하지 않습니다.",
   themes: [
     theme("ai-chips", "AI 반도체", "반도체", "AI 연산 수요를 GPU·메모리·설계와 연결합니다. 기업별 제품과 고객 구성이 다릅니다.", [["NVDA.O","엔비디아","GPU·AI 가속기"],["AMD.O","AMD","CPU·GPU"],["AVGO.O","브로드컴","맞춤형 반도체·네트워크"],["MRVL.O","마벨 테크놀로지","데이터센터 반도체"]], [["000660","HBM·메모리"],["005930","메모리·파운드리"],["042700","반도체 후공정 장비"],["058470","반도체 테스트 소켓"]]),
@@ -61,4 +63,36 @@ export const THEME_CATALOG = {
   ],
 };
 
-export const THEME_STOCKS = [...new Map(THEME_CATALOG.themes.flatMap(t => [...t.us, ...t.kr]).map(s => [`${s.market}:${s.code}`, s])).values()];
+for (const [id, code, role] of [["ess", "006400", "웹 근거 보완 · 미국산 LFP ESS"], ["data-centers", "010120", "웹 근거 보완 · 데이터센터 배전기기"], ["robots", "005380", "웹 근거 보완 · 그룹 AI 로보틱스 계획"]]) {
+  const target = THEME_BRIDGES.themes.find(t => t.id === id);
+  if (!target.kr.some(s => s.code === code)) target.kr.push(...kr([[code, role]]));
+}
+
+function sector(name) {
+  for (const [pattern, label] of [
+    [/반도체|HBM|DDR|낸드|TPU|PCB|기판|포토레지스트/i, "반도체"],
+    [/AI|로봇|자율주행|전기차|자동차|배터리|2차전지|이차전지|드론|UAM/i, "AI · 모빌리티 · 로봇"],
+    [/전력|에너지|발전|원전|원자력|태양|풍력|수소|ESS|석유|가스|냉각|데이터.?센터/i, "전력 · 에너지"],
+    [/바이오|제약|의료|치료|질환|백신|진단|건강|헬스|비만|항암|탈모|독감|치매/i, "헬스케어"],
+    [/소프트웨어|클라우드|보안|통신|인터넷|블록체인|양자|핀테크/i, "소프트웨어 · 통신"],
+    [/은행|보험|금융|증권|자산|지주|리츠|배당|밸류업|자사주|스팩/i, "금융 · 투자전략"],
+    [/ETF|ETN|MSCI|코스피|코스닥|다우존스|나스닥|S&P/i, "ETF · 지수"],
+    [/그룹|계열/, "기업집단"],
+    [/건설|조선|운송|해운|항공|방산|우주|철도|물류|기계|방위/, "산업재 · 운송"],
+    [/철강|금속|구리|금·|금$|리튬|니켈|원자재|화학|소재|희토류/, "소재 · 원자재"],
+    [/화장품|식품|음식|유통|여행|게임|미디어|엔터|콘텐츠|소비|의류|주류|담배|레저/, "소비 · 콘텐츠"],
+  ]) if (pattern.test(name)) return label;
+  return "기타 · 정책 · 인물";
+}
+const sourceStocks = Object.fromEntries(Object.entries(judal.stocks).map(([key, stock]) => {
+  const identifier = stock.market === "US" ? identifiers[stock.ticker] : null;
+  return [key, { ...stock, code: stock.code || identifier?.code || `UNRESOLVED_${stock.ticker}`, role: "주달 구성 종목", resolution: stock.market === "KR" || identifier ? "verified" : "unavailable" }];
+}));
+const sourceThemes = judal.themes.map(t => ({ id: t.id, name: t.name, sector: sector(t.name), kind: t.kind, source: { market: t.market, url: t.url, checkedAt: t.checkedAt, expected: t.expected, pages: t.pages, countMismatch: t.countMismatch },
+  connection: `주달의 ${t.market === "KR" ? "한국" : "미국"} ${t.kind} 구성 전체입니다. 원문 표의 구성 관계를 보존했으며 개별 사업 연관성을 보증하는 분류는 아닙니다.`,
+  us: t.market === "US" ? t.members.map(key => sourceStocks[key]) : [], kr: t.market === "KR" ? t.members.map(key => sourceStocks[key]) : [] }));
+export const THEME_CATALOG = { version: 2, updatedAt: judal.checkedAt, methodology: "주달 전체 공개 목록의 테마·섹터·산업 및 각 구성 종목. 미국→한국 연결 지도는 별도 산업 분류이며 웹 근거 보완은 출처를 표시합니다.",
+  sourceSummary: { KR: sourceThemes.filter(t => t.source.market === "KR").length, US: sourceThemes.filter(t => t.source.market === "US").length, stocks: Object.keys(sourceStocks).length, memberships: judal.themes.reduce((n, t) => n + t.members.length, 0), unavailable: Object.values(sourceStocks).filter(s => s.resolution === "unavailable").length, checkedAt: judal.checkedAt }, research,
+  themes: [...THEME_BRIDGES.themes, ...sourceThemes] };
+export const THEME_ALL_STOCKS = [...new Map(THEME_CATALOG.themes.flatMap(t => [...t.us, ...t.kr]).map(s => [`${s.market}:${s.code}`, s])).values()];
+export const THEME_STOCKS = THEME_ALL_STOCKS.filter(s => s.resolution !== "unavailable");

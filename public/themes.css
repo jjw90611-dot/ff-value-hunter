@@ -77,6 +77,41 @@
 .t-source-links { display: flex; flex-wrap: wrap; gap: 15px; margin-top: 15px; }
 .t-method p { margin: 12px 0 !important; font-size: 12px; line-height: 1.9; }
 .t-method a { font-size: 12px; }
+.t-view-nav { flex-wrap: wrap; }
+.t-pagination { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 14px; padding: 20px 6px; color: var(--r-muted); font-size: 12px; }
+.t-pagination button, .t-membership-chip, .t-related button { border: 1px solid var(--r-line); background: var(--r-bg); color: var(--r-text); border-radius: 7px; cursor: pointer; }
+.t-pagination button { padding: 8px 16px; }
+.t-pagination button:disabled { opacity: .35; cursor: default; }
+.t-memberships { margin-top: 9px; color: var(--r-muted); font-size: 11px; }
+.t-memberships summary { cursor: pointer; white-space: normal; }
+.t-memberships > div { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; max-width: 380px; }
+.t-membership-chip { padding: 5px 8px; font-size: 11px; text-align: left; line-height: 1.5; }
+.t-membership-chip:hover, .t-related button:hover { border-color: var(--r-accent); }
+.t-membership-chip small { display: inline !important; color: var(--r-muted); }
+.t-overlap-options { display: flex; flex-wrap: wrap; align-items: center; gap: 15px; margin: 0 0 20px; color: var(--r-muted); font-size: 12px; }
+.t-overlap-options label { display: flex; align-items: center; gap: 7px; }
+.t-overlap-options label { white-space: nowrap; }
+.t-overlap-options select { background: var(--r-panel); color: var(--r-text); border: 1px solid var(--r-line); border-radius: 6px; padding: 7px; }
+.theme-app [hidden] { display: none !important; }
+.t-overlap-card h3 { font-size: 16px; margin: 12px 0; }
+.t-overlap-card > p { font-size: 14px; }
+.t-related { padding-top: 22px; margin-top: 20px; border-top: 1px solid var(--r-line); }
+.t-related h4 { margin: 0 0 8px; }
+.t-related p { color: var(--r-muted); font-size: 11px; }
+.t-related > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.t-related button { padding: 12px; text-align: left; }
+.t-related button span { display: block; margin-top: 6px; font-size: 11px; color: var(--r-muted); }
+.t-country-bridges article { border: 1px solid var(--r-line); border-radius: 8px; padding: 14px; min-width: 0; }
+.t-country-bridges article > small { display: block; color: var(--r-muted); margin: 7px 0 12px; font-size: 11px; }
+.t-country-bridges article > button { width: 100%; margin-top: 12px; font-size: 12px; }
+.t-origin { font-size: 12px; }
+.t-research { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.t-research article { padding: 22px; background: var(--r-panel); border: 1px solid var(--r-line); border-radius: 10px; }
+.t-research article > span { color: var(--r-muted); font-size: 11px; }
+.t-research h3 { font-size: 15px; line-height: 1.6; margin: 9px 0; }
+.t-research p { font-size: 12px; line-height: 1.8; color: var(--r-muted); margin-bottom: 12px; }
+.t-research article > div { display: flex; flex-wrap: wrap; gap: 5px; }
+@media (max-width: 600px) { .t-related > div, .t-research { grid-template-columns: minmax(0, 1fr); } .t-view-nav button { flex: 1 1 40%; text-align: left; } }
 @media (max-width: 1150px) { .t-stock-panels { grid-template-columns: minmax(0, 1fr); } .workspace-tabs button small { display: block; margin: 5px 0 0; } }
 @media (max-width: 900px) { .t-signals, .t-directory { grid-template-columns: repeat(2, minmax(0, 1fr)); } .t-stats { grid-template-columns: repeat(2, minmax(0,1fr)); } .t-stats > div:nth-child(3) { border-left: 0; } .t-stats > div:nth-child(n+3) { border-top: 1px solid var(--r-line); } .t-session { min-width: 190px; } }
 @media (max-width: 600px) { .t-content { padding: 18px; } .t-intro { flex-direction: column; align-items: stretch; gap: 22px; padding-bottom: 24px; } .t-session { padding: 0 0 0 14px; } .t-session strong { font-size: 23px; } .t-signals, .t-directory, .t-filters { grid-template-columns: minmax(0, 1fr); } .t-view-nav { gap: 18px; } .t-view-nav button { font-size: 12px; } .t-stats > div { padding: 16px 12px; } .t-stats b { font-size: 22px; } .t-stats small { font-size: 10px; } .t-detail { padding: 17px; } .t-detail-heading { flex-direction: column; gap: 14px; } .t-detail-heading > div:first-child { max-width: none; } .t-detail-return { text-align: left; } .t-detail-return strong { font-size: 25px; } .workspace-tabs { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); } .workspace-tabs button { padding: 12px 10px; font-size: 12px; } .workspace-tabs button small { font-size: 10px; } .theme-app .r-header-tools { width: 100%; } }

@@ -62,7 +62,7 @@ test("the Cloudflare theme route serves saved closes, refreshes both countries a
     const headers = { "x-app-key": "theme-runtime-access", "content-type": "application/json" };
     assert.equal((await mf.dispatchFetch("https://test.invalid/api/themes")).status, 401);
     const index = await (await mf.dispatchFetch("https://test.invalid/api/themes", { headers })).json();
-    assert.equal(index.catalog.themes.length, 45); assert.ok(index.snapshot.available >= 300); assert.equal(reads, 0);
+    assert.ok(index.catalog.sourceSummary.KR >= 300); assert.ok(index.catalog.sourceSummary.US >= 250); assert.ok(index.snapshot.available >= 8000); assert.equal(reads, 0);
     const refresh = () => mf.dispatchFetch("https://test.invalid/api/themes/quotes", { method: "POST", headers, body: JSON.stringify({ codes: ["US:NVDA.O", "KR:005930"] }) });
     const first = await (await refresh()).json();
     assert.equal(first.records.length, 2); assert.equal(first.failures.length, 0); assert.equal(reads, 2);

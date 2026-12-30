@@ -11,6 +11,9 @@
     "financials:update": "node scripts/update-financials.mjs",
     "quotes:update": "node scripts/update-quotes.mjs",
     "themes:update": "node scripts/update-theme-closes.mjs",
+    "themes:import": "node scripts/import-judal-themes.mjs",
+    "themes:market": "node scripts/collect-theme-market.mjs",
+    "themes:resolve": "node scripts/resolve-theme-symbols.mjs",
     "test": "node --test tests/*.test.js",
     "test:browser": "playwright test"
   },

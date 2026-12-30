@@ -1,16 +1,25 @@
 import { readFile, writeFile, rename } from "node:fs/promises";
 import { THEME_STOCKS, THEME_CATALOG } from "../src/theme-catalog.js";
-import { fetchThemeQuote } from "../src/theme-quotes.js";
+import { fetchThemeQuote, parseThemeHistory } from "../src/theme-quotes.js";
 import { stockKey, mergeThemeRecords, buildThemeView } from "../public/theme-engine.js";
 
 const target = new URL("../src/data/theme-closes.json", import.meta.url);
 let previous = { records: {} };
 try { previous = JSON.parse(await readFile(target, "utf8")); } catch { /* Initial collection. */ }
 let records = {}, next = 0, done = 0;
+let market = {};
+try { market = JSON.parse(await readFile(new URL("../node_modules/.cache/judal/naver-market.json", import.meta.url), "utf8")); } catch { /* Per-stock fallback. */ }
+for (const stock of THEME_STOCKS.filter(s => s.market === "US")) {
+  const raw = market[stock.ticker];
+  if (raw?.reutersCode === stock.code && raw.marketStatus === "CLOSE" && Date.now() - Date.parse(raw.collectedAt) < 3600000) {
+    try { records[stockKey(stock)] = { ...parseThemeHistory([raw], stock), identityVerified: true }; } catch { /* Keep per-stock fallback. */ }
+  }
+}
+const requested = THEME_STOCKS.filter(s => !records[stockKey(s)]);
 const failures = [], identityErrors = [];
-await Promise.all(Array.from({ length: 4 }, async () => {
-  while (next < THEME_STOCKS.length) {
-    const stock = THEME_STOCKS[next++], key = stockKey(stock);
+await Promise.all(Array.from({ length: 6 }, async () => {
+  while (next < requested.length) {
+    const stock = requested[next++], key = stockKey(stock);
     try {
       if (stock.market === "KR" && stock.name === stock.code) throw new Error("한국 전체 목록에서 종목명 확인 필요");
       if (!previous.records[key]?.identityVerified) {
@@ -28,7 +37,7 @@ await Promise.all(Array.from({ length: 4 }, async () => {
       if (previous.records[key]) records[key] = previous.records[key];
     }
     done++;
-    if (done % 40 === 0 || done === THEME_STOCKS.length) console.log(`${done}/${THEME_STOCKS.length} · confirmed ${Object.keys(records).length} · held ${failures.length}`);
+    if (done % 200 === 0 || done === requested.length) console.log(`${done}/${requested.length} daily histories · confirmed ${Object.keys(records).length} · held ${failures.length}`);
     await new Promise(resolve => setTimeout(resolve, 300));
   }
 }));

@@ -1,6 +1,6 @@
 const finite = Number.isFinite;
 export const stockKey = stock => `${stock.market}:${stock.code}`;
-export const naverStockUrl = stock => stock.market === "KR" && /^\d{6}$/.test(stock.code) ? `https://m.stock.naver.com/domestic/stock/${stock.code}/total`
+export const naverStockUrl = stock => stock.market === "KR" && /^\d{4}[A-Z0-9]{2}$/.test(stock.code) ? `https://m.stock.naver.com/domestic/stock/${stock.code}/total`
   : stock.market === "US" && /^[A-Z][A-Z0-9-]{0,9}(?:\.[A-Z])?$/.test(stock.code) ? `https://m.stock.naver.com/worldstock/stock/${stock.code}/total` : null;
 
 const clockFormatters = Object.fromEntries(["US", "KR"].map(market => [market, new Intl.DateTimeFormat("en-CA", { timeZone: market === "US" ? "America/New_York" : "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })]));
@@ -41,17 +41,18 @@ export function themeMarketSession(records, market, now = Date.now()) {
   return { date, stale: !date || now - checkedAt > 36 * 3600000 || Date.parse(marketClock(market, now).date) - Date.parse(date) > 7 * 86400000 };
 }
 
-export function themeStockRow(stock, records, date) {
+export function themeStockRow(stock, records, date, now = Date.now()) {
   const record = records[stockKey(stock)], history = record?.history || [];
   const close = history.find(row => row.date === date) || null;
   const index = close ? history.indexOf(close) : -1, prior = index >= 0 ? history[index + 5] : null;
   const weekChange = prior?.close > 0 && close?.close > 0 ? (close.close / prior.close - 1) * 100 : null;
-  return { ...stock, record, close, weekChange, url: naverStockUrl(stock) };
+  const checked = Date.parse(record?.fetchedAt), stale = !finite(checked) || now - checked > 36 * 3600000 || checked > now + 300000;
+  return { ...stock, record, close, weekChange, stale, url: naverStockUrl(stock) };
 }
 
-export function themeSummary(theme, market, records, session) {
-  const stocks = theme[market.toLowerCase()] || [], rows = stocks.map(s => themeStockRow(s, records, session.date));
-  const confirmed = rows.filter(r => finite(r.close?.changePct)), rising = confirmed.filter(r => r.close.changePct > 0).length;
+export function themeSummary(theme, market, records, session, now = Date.now()) {
+  const stocks = theme[market.toLowerCase()] || [], rows = stocks.map(s => themeStockRow(s, records, session.date, now));
+  const confirmed = rows.filter(r => !r.stale && finite(r.close?.changePct)), rising = confirmed.filter(r => r.close.changePct > 0).length;
   const required = Math.max(2, Math.ceil(stocks.length * .6));
   const reliable = confirmed.length >= required && !session.stale;
   const mean = confirmed.length ? confirmed.reduce((sum, r) => sum + r.close.changePct, 0) / confirmed.length : null;
@@ -63,7 +64,7 @@ export function themeSummary(theme, market, records, session) {
 
 export function buildThemeView(catalog, records, now = Date.now()) {
   const sessions = { US: themeMarketSession(records, "US", now), KR: themeMarketSession(records, "KR", now) };
-  const themes = catalog.themes.map(theme => ({ ...theme, US: themeSummary(theme, "US", records, sessions.US), KR: themeSummary(theme, "KR", records, sessions.KR) }));
+  const themes = catalog.themes.map(theme => ({ ...theme, US: themeSummary(theme, "US", records, sessions.US, now), KR: themeSummary(theme, "KR", records, sessions.KR, now) }));
   return { sessions, themes, signals: themes.filter(t => t.US.watch).sort((a, b) => b.US.mean - a.US.mean) };
 }
 
@@ -72,4 +73,23 @@ export function filterThemeView(themes, { search = "", sector = "", market = "US
   return themes.filter(t => (!sector || t.sector === sector) && (!term || [t.name, t.sector, ...t.us.flatMap(s => [s.name, s.ticker]), ...t.kr.flatMap(s => [s.name, s.code])].join(" ").toLowerCase().includes(term)))
     .sort((a, b) => sort === "name" ? a.name.localeCompare(b.name, "ko") : Number(b[market].reliable) - Number(a[market].reliable)
       || (finite(a[market].mean) && finite(b[market].mean) ? (sort === "fall" ? 1 : -1) * (a[market].mean - b[market].mean) : finite(a[market].mean) ? -1 : finite(b[market].mean) ? 1 : 0) || a.name.localeCompare(b.name, "ko"));
+}
+
+export function themeMembershipIndex(catalog) {
+  const index = new Map();
+  for (const theme of catalog.themes.filter(t => t.source)) for (const stock of [...theme.us, ...theme.kr]) {
+    const key = stockKey(stock);
+    if (!index.has(key)) index.set(key, { stock, themes: [] });
+    const entry = index.get(key);
+    if (!entry.themes.some(t => t.id === theme.id)) entry.themes.push({ id: theme.id, name: theme.name, sector: theme.sector, market: theme.source.market, kind: theme.kind });
+  }
+  return index;
+}
+
+export function relatedThemes(selected, catalog, market) {
+  const selectedKeys = new Set(selected[market.toLowerCase()].map(stockKey));
+  return catalog.themes.filter(t => t.id !== selected.id && t.source?.market === market).flatMap(t => {
+    const keys = new Set(t[market.toLowerCase()].map(stockKey)), shared = [...keys].filter(k => selectedKeys.has(k)).length;
+    return shared ? [{ id: t.id, name: t.name, market, shared, total: keys.size, similarity: shared / (selectedKeys.size + keys.size - shared) }] : [];
+  }).sort((a, b) => b.similarity - a.similarity || b.shared - a.shared || a.name.localeCompare(b.name, "ko"));
 }

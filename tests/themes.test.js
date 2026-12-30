@@ -1,17 +1,56 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { THEME_CATALOG, THEME_STOCKS } from "../src/theme-catalog.js";
+import judal from "../src/data/judal-themes.json" with { type: "json" };
+import { parseThemeIndex, parseThemeMembers, pageLinks } from "../scripts/lib/judal-parser.mjs";
 import identifiers from "../src/data/theme-us-identifiers.json" with { type: "json" };
 import snapshot from "../src/data/theme-closes.json" with { type: "json" };
 import { parseThemeHistory, fetchThemeQuote } from "../src/theme-quotes.js";
 import { handleThemes } from "../src/themes.js";
 import worker from "../src/worker.js";
-import { buildThemeView, filterThemeView, mergeThemeRecords, naverStockUrl, isCompletedSession, stockKey } from "../public/theme-engine.js";
+import { buildThemeView, filterThemeView, mergeThemeRecords, naverStockUrl, isCompletedSession, stockKey, themeMembershipIndex, relatedThemes } from "../public/theme-engine.js";
 import { themeNow, themeDates, themeFixture, themeRecord } from "./theme-fixtures.js";
 
 const stock = THEME_STOCKS.find(s => s.code === "NVDA.O");
 const request = (path = "/api/themes", body) => new Request(`https://test.invalid${path}`, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
 const raw = (date, price, change) => ({ localTradedAt: date, closePrice: price, fluctuationsRatio: change });
+
+test("all Judal index themes preserve every member, including the requested battery list and unresolved tickers", () => {
+  const sources = THEME_CATALOG.themes.filter(t => t.source);
+  assert.equal(sources.length, judal.themes.length);
+  assert.equal(sources.reduce((n, t) => n + t.us.length + t.kr.length, 0), THEME_CATALOG.sourceSummary.memberships);
+  for (const theme of judal.themes) {
+    const imported = sources.find(t => t.id === theme.id), members = [...imported.us, ...imported.kr];
+    assert.equal(members.length, theme.members.length); assert.equal(new Set(members.map(stockKey)).size, members.length);
+    assert.ok(theme.members.length >= theme.expected); assert.ok(theme.pages >= 1);
+    assert.deepEqual(members.map(s => s.ticker), theme.members.map(key => judal.stocks[key].ticker));
+    assert.equal(imported.source.market === "KR" ? imported.us.length : imported.kr.length, 0);
+  }
+  const battery = sources.find(t => t.id === "judal-kr-39");
+  assert.ok(battery.kr.length >= 20); assert.ok(battery.kr.some(s => s.code === "373220")); assert.ok(battery.kr.some(s => s.code === "006400"));
+  assert.ok(sources.some(t => t.us.some(s => s.resolution === "unavailable")), "Unavailable providers cannot erase original memberships");
+  assert.equal(naverStockUrl({ market: "KR", code: "0197V0" }), "https://m.stock.naver.com/domestic/stock/0197V0/total");
+});
+
+test("overlap index counts a stock once and preserves same-name industry/theme classifications separately", () => {
+  const index = themeMembershipIndex(THEME_CATALOG), entry = index.get("KR:006400");
+  assert.equal(index.size, THEME_CATALOG.sourceSummary.stocks);
+  assert.ok(entry.themes.some(t => t.id === "judal-kr-39"));
+  assert.equal(new Set(entry.themes.map(t => t.id)).size, entry.themes.length);
+  const semis = THEME_CATALOG.themes.filter(t => t.source?.market === "US" && t.name === "반도체");
+  assert.equal(semis.length, 2); assert.deepEqual(new Set(semis.map(t => t.kind)), new Set(["산업", "테마"]));
+  const battery = THEME_CATALOG.themes.find(t => t.id === "judal-kr-39"), related = relatedThemes(battery, THEME_CATALOG, "KR");
+  assert.ok(related.length > 0); assert.ok(related.every(t => t.similarity > 0 && t.similarity <= 1 && t.shared <= t.total));
+  assert.ok(related.every(t => t.id !== battery.id));
+});
+
+test("source parsers read table facts only and discover all pagination without importing editorial descriptions", () => {
+  const html = `<a href="/usTheme/999">sidebar decoy</a><table><tbody><tr><td><a href="/usTheme/123" class="us-tk">A &amp; B</a><span class="us-badge">테마</span></td><td class="text-center">102</td></tr></tbody></table><a class="page-link" href="/usTheme/page/2">2</a>`;
+  assert.deepEqual(parseThemeIndex(html, "US").map(t => [t.sourceId, t.name, t.expected]), [["123", "A & B", 102]]);
+  assert.deepEqual(pageLinks(html), ["/usTheme/page/2"]);
+  const detail = `<title>배터리 관련주 2종목 정리</title><table><tbody><tr><th><a href="/stock/code/006400"><b>삼성SDI</b></a><button title="do not copy editorial text">i</button></th></tr><tr><th><a href="/stock/code/0197V0"><b>스팩</b></a></th></tr></tbody></table>`;
+  const parsed = parseThemeMembers(detail, "KR"); assert.equal(parsed.expected, 2); assert.equal(parsed.members.length, 2); assert.equal(parsed.members[0].name, "삼성SDI"); assert.ok(!JSON.stringify(parsed).includes("editorial"));
+});
 
 test("US close selection excludes the current regular session and honors New York daylight saving time", () => {
   const data = [raw("2026-12-30T15:00:00-05:00", "999", "99"), raw("2026-12-29T16:00:00-05:00", "140.11", "-1.23"), raw("2026-12-28T16:00:00-05:00", "141.85", "0.01")];
@@ -55,12 +94,12 @@ test("one outlier and stale prices cannot produce a Korean watch signal; unknown
   const result = view.themes.find(t => t.id === "quantum").US;
   assert.ok(result.mean > 0); assert.equal(result.watch, false);
   const old = buildThemeView(fixture.catalog, fixture.snapshot.records, themeNow + 14 * 86400000);
-  assert.equal(old.signals.length, 0); assert.equal(old.themes.length, 45);
+  assert.equal(old.signals.length, 0); assert.equal(old.themes.length, fixture.catalog.themes.length);
   assert.equal(buildThemeView(fixture.catalog, fixture.snapshot.records, themeNow + 37 * 3600000).signals.length, 0, "An unconfirmed next session must not reuse an old watch signal");
   const empty = buildThemeView(fixture.catalog, {}, themeNow);
   assert.equal(empty.signals.length, 0); assert.equal(empty.themes[0].US.mean, null);
   assert.equal(filterThemeView(view.themes, { search: "IONQ" })[0].id, "quantum");
-  assert.equal(filterThemeView(view.themes, { sector: "반도체" }).length, 5);
+  assert.equal(filterThemeView(view.themes.filter(t => !t.source), { sector: "반도체" }).length, 5);
 });
 
 test("partial or older quote responses preserve confirmed sessions and links use verified Naver identifiers", () => {
@@ -73,10 +112,19 @@ test("partial or older quote responses preserve confirmed sessions and links use
   assert.equal(naverStockUrl({ market: "US", code: "javascript:alert(1)" }), null);
 });
 
+test("refreshing one stock cannot make other stale quotes eligible for a theme rank", () => {
+  const fixture = themeFixture(), quantum = fixture.catalog.themes.find(t => t.id === "quantum");
+  for (const stock of quantum.us.slice(1)) fixture.snapshot.records[stockKey(stock)].fetchedAt = new Date(themeNow - 40 * 3600000).toISOString();
+  const result = buildThemeView(fixture.catalog, fixture.snapshot.records, themeNow).themes.find(t => t.id === "quantum").US;
+  assert.equal(result.count, 1); assert.equal(result.reliable, false); assert.equal(result.watch, false);
+  assert.ok(result.rows[1].close, "Older prices stay visible with their dates"); assert.equal(result.rows[1].stale, true);
+});
+
 test("the catalog has verified identities and the deployed snapshot covers both markets and all fields", () => {
-  assert.equal(new Set(THEME_CATALOG.themes.map(t => t.id)).size, 45);
-  assert.ok(THEME_STOCKS.filter(s => s.market === "US").length >= 150);
-  assert.ok(THEME_STOCKS.filter(s => s.market === "KR").length >= 150);
+  assert.equal(new Set(THEME_CATALOG.themes.map(t => t.id)).size, THEME_CATALOG.themes.length);
+  assert.ok(THEME_CATALOG.sourceSummary.KR >= 300); assert.ok(THEME_CATALOG.sourceSummary.US >= 250);
+  assert.ok(THEME_STOCKS.filter(s => s.market === "US").length >= 5000);
+  assert.ok(THEME_STOCKS.filter(s => s.market === "KR").length >= 3000);
   for (const s of THEME_STOCKS) {
     if (s.market === "KR") assert.notEqual(s.name, s.code, `Missing name for ${stockKey(s)}`);
     assert.ok(naverStockUrl(s));
@@ -84,7 +132,7 @@ test("the catalog has verified identities and the deployed snapshot covers both 
   }
   const view = buildThemeView(THEME_CATALOG, snapshot.records, Date.parse(snapshot.generatedAt));
   assert.ok(snapshot.available >= THEME_STOCKS.length * .95);
-  assert.ok(view.themes.every(t => t.US.reliable && t.KR.reliable), "Every field needs enough same-session observations");
+  assert.ok(view.themes.filter(t => !t.source).every(t => t.US.reliable && t.KR.reliable), "Every bridge needs enough same-session observations");
   assert.ok(view.themes.find(t => t.id === "quantum").connection.includes("인접"));
 });
 
@@ -99,7 +147,7 @@ test("theme APIs retain the existing access check, validate limits and serve ini
   t.mock.method(globalThis, "fetch", async () => { throw new Error("Index must not make per-stock requests"); });
   assert.equal((await worker.fetch(request(), { APP_ACCESS_KEY: "fixture-private" })).status, 401);
   assert.equal((await worker.fetch(new Request("https://test.invalid/api/themes", { headers: { "x-app-key": "fixture-private" } }), { APP_ACCESS_KEY: "fixture-private" })).status, 200);
-  const index = await (await handleThemes(request())).json(); assert.equal(index.catalog.themes.length, 45);
+  const index = await (await handleThemes(request())).json(); assert.equal(index.catalog.themes.length, judal.themes.length + 45);
   for (const body of [{ codes: [] }, { codes: ["https://example.com"] }, { codes: Array(9).fill("US:NVDA.O") }]) assert.equal((await handleThemes(request("/api/themes/quotes", body))).status, 400);
   assert.equal((await handleThemes(request("/api/themes/quotes"))).status, 405);
   assert.equal((await handleThemes(request("/api/themes/missing"))).status, 404);

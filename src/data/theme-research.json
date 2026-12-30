@@ -1,0 +1,10 @@
+{
+  "checkedAt": "2026-12-30",
+  "methodology": "웹 검색 후 기업 공식 발표를 확인한 보완 자료입니다. 아래 4건의 근거만 반영했으며, 주달 전체 구성의 개별 사업 연관성을 모두 재검증한 것은 아닙니다.",
+  "items": [
+    { "id": "hbm4e", "title": "HBM4E 양산 발표", "publishedAt": "2026-12-27", "themeIds": ["memory", "ai-chips"], "stockKeys": ["KR:000660"], "summary": "SK하이닉스가 HBM4E 개발 완료와 양산 시작을 발표했습니다. AI 메모리 분야의 최신 확인 근거로 추가했습니다.", "url": "https://news.skhynix.com/en/mass-production-hbm4e/", "publisher": "SK하이닉스 뉴스룸" },
+    { "id": "sdi-ess", "title": "미국산 LFP ESS 출하", "publishedAt": "2026-12-03", "themeIds": ["ess", "batteries"], "stockKeys": ["KR:006400"], "summary": "삼성SDI가 미국 생산 LFP 배터리를 적용한 SBB 2.0 ESS의 첫 출하를 발표했습니다. ESS 연결 목록에 삼성SDI를 보완했습니다.", "url": "https://www.samsungsdi.com/sdi-now/sdi-news/5149.html", "publisher": "삼성SDI" },
+    { "id": "ls-data-center", "title": "미국 데이터센터 배전기기 수주", "themeIds": ["data-centers", "grid"], "stockKeys": ["KR:010120"], "summary": "LS ELECTRIC이 미국 빅테크 데이터센터에 설치할 배전기기 공급 계약을 발표했습니다. 데이터센터 연결 목록에 전력설비 역할로 보완했습니다.", "url": "https://nahp.ls-electric.com/company/press/2695/ls-electric-announces-a-70-million-big-tech-data-center-power-equipment-order", "publisher": "LS ELECTRIC America" },
+    { "id": "hyundai-robotics", "title": "현대차그룹의 AI 로보틱스 계획", "themeIds": ["robots", "autonomous"], "stockKeys": ["KR:005380"], "summary": "현대차그룹이 보스턴다이내믹스와 제조·모빌리티 역량을 결합한 AI 로보틱스 계획을 설명했습니다. 로봇 연결 목록에 현대차를 추가하고, 계획과 현재 사업을 구분했습니다.", "url": "https://www.hyundai.com/worldwide/en/newsroom/detail/0000001225.html", "publisher": "현대자동차" }
+  ]
+}
