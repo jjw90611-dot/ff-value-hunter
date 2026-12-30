@@ -8,7 +8,7 @@ import { parsePublicFinancials, parsePublicAnnuals } from "../../src/public-fina
 import zaramQuarter from "../data/naver-quarter-389020-20261209.json" with { type: "json" };
 import zaramAnnual from "../data/naver-annual-389020-20261209.json" with { type: "json" };
 
-async function setup(page, name, delay = 0, advanced = true, quick = false, precomputed = false, market = false) {
+async function setup(page, name, delay = 0, advanced = true, quick = false, precomputed = false, market = false, financialAgeDays = 0) {
   const errors = [], requests = [], services = screenerServices();
   page.on("pageerror", e => errors.push(e.message));
   services.loadStockUniverse = async market => Array.from({ length: 60 }, (_, i) => ({ code: String((market === "K" ? 100000 : 200000) + i), name: `${market === "K" ? "코스피" : "코스닥"} 테스트${i}`, marketCap: 1000 - i, flags: {} }));
@@ -18,9 +18,10 @@ async function setup(page, name, delay = 0, advanced = true, quick = false, prec
   const stocks = Array.from({ length: quick ? 80 : 120 }, (_, i) => ({ code: String((i < 60 || quick ? 100000 : 199940) + i), name: `옥석 테스트${i}`, market: i < 60 || quick ? "KOSPI" : "KOSDAQ", marketCap: (1000 - i) * 1e8, fundamentals: { period: "20260930", operatingIncome: 100, revenue: 1000, roe: 12 }, risk: {} }));
   const discoveryIndex = { ok: true, stocks, total: stocks.length, counts: { KOSPI: quick ? 80 : 60, KOSDAQ: quick ? 0 : 60 }, sources: { KOSPI: { lastModified: "Mon, 07 Dec 2026 09:55:03 GMT" }, KOSDAQ: { lastModified: "Mon, 07 Dec 2026 09:55:03 GMT" } }, generatedAt: "2026-12-07T10:00:00Z" };
   if (precomputed) {
-    for (const [i, stock] of stocks.entries()) stock.financials = { financialAt: new Date().toISOString(), financialSource: "NAVER", financialUrl: `https://m.stock.naver.com/domestic/stock/${stock.code}/finance/quarter`, financialUnit: "억원", annual: { period: "202512", operatingIncome: 100, netIncome: 80 }, annualAt: new Date().toISOString(), annualSource: "NAVER", ratio: { period: "202606", reserveRatio: 2000, debtRatio: i === 79 ? null : 100, roe: i % 2 ? 6 : 15 }, quarters: standaloneQuarters(cumulativeIncome(), 12).map(q => ({ ...q, netIncome: q.operatingIncome * .8 })) };
+    const collectedAt = new Date(Date.now() - financialAgeDays * 86400000).toISOString();
+    for (const [i, stock] of stocks.entries()) stock.financials = { financialAt: collectedAt, financialSource: "NAVER", financialUrl: `https://m.stock.naver.com/domestic/stock/${stock.code}/finance/quarter`, financialUnit: "억원", annual: { period: "202512", operatingIncome: 100, netIncome: 80 }, annualAt: collectedAt, annualSource: "NAVER", ratio: { period: "202606", reserveRatio: 2000, debtRatio: i === 79 ? null : 100, roe: i % 2 ? 6 : 15 }, quarters: standaloneQuarters(cumulativeIncome(), 12).map(q => ({ ...q, netIncome: q.operatingIncome * .8 })) };
     services.financialSnapshot = { records: Object.fromEntries(stocks.map(s => [s.code, s.financials])) };
-    discoveryIndex.financials = { generatedAt: new Date().toISOString(), available: stocks.length, source: "NAVER 확정 분기" };
+    discoveryIndex.financials = { generatedAt: collectedAt, available: stocks.length, source: "NAVER 확정 분기" };
     services.kisFinancialRatio = services.kisIncomeStatement = async () => { throw new Error("Precomputed financials must prevent these requests"); };
   }
   if (market) {
@@ -127,6 +128,40 @@ test("precomputed financials load immediately; fast filters exclude unknowns wit
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
   await page.screenshot({ path: "test-results/discovery-fast-filters-mobile.png", fullPage: false });
+  expect(errors).toEqual([]);
+});
+
+test("three-week-old confirmed reports remain filterable and refresh through the main button", async ({ page }) => {
+  const { services, requests, errors } = await setup(page, "aged-financials", 0, false, true, true, false, 21);
+  let refreshes = 0;
+  services.publicFinancials = async code => { refreshes++; return { ...services.financialSnapshot.records[code], financialAt: new Date().toISOString(), annualAt: new Date().toISOString() }; };
+  await expect(page.locator("#discoverPages")).toContainText("80기업");
+  await expect(page.locator("#discoverFinancialStatus")).toContainText("최신 공시 반영");
+  await expect(page.locator("#discoverRows")).toContainText("저장 재무 기준 · 재확인 필요");
+  await page.locator("#discoverRun").click();
+  await expect(page.locator("#discoverMessage")).toContainText("이번 60기업의 추가 근거", { timeout: 20000 });
+  expect(refreshes).toBe(60);
+  expect(requests.filter(url => url.endsWith("/enrich"))).toHaveLength(30);
+  await expect(page.locator("#discoverPages")).toContainText("80기업");
+  expect(errors).toEqual([]);
+});
+
+test("zero financial results start real finance requests without changing the selected sound-profit filter", async ({ page }) => {
+  const { services, requests, errors } = await quickSetup(page, "empty-finance-recovery");
+  await page.locator("#discover-profitability").selectOption("sound");
+  await expect(page.locator("#discoverPages")).toContainText("0기업");
+  await expect(page.locator("#discoverPct")).toHaveText("0%");
+  services.publicFinancials = async () => ({ financialAt: new Date().toISOString(), financialSource: "NAVER", annualAt: new Date().toISOString(),
+    annual: { period: "202512", operatingIncome: 100, netIncome: 80 }, ratio: { period: "202606", reserveRatio: 2000, debtRatio: 100, roe: 15 },
+    quarters: standaloneQuarters(cumulativeIncome(), 12).map(q => ({ ...q, netIncome: q.operatingIncome * .8 })) });
+  await page.locator("#discoverRun").click();
+  await expect(page.locator("#discoverMessage")).toContainText("이번 60기업의 추가 근거", { timeout: 20000 });
+  await expect(page.locator("#discover-profitability")).toHaveValue("sound");
+  await expect(page.locator("#discoverPages")).toContainText("60기업");
+  expect(requests.filter(url => url.endsWith("/enrich"))).toHaveLength(30);
+  await page.locator("#discoverMore").click();
+  await expect(page.locator("#discoverMessage")).toContainText("이번 20기업의 추가 근거", { timeout: 20000 });
+  await expect(page.locator("#discoverPages")).toContainText("80기업");
   expect(errors).toEqual([]);
 });
 

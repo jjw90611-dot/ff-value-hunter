@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { discoveryRank, rankedDiscovery } from "../public/discovery-engine.js";
+import { discoveryRank, rankedDiscovery, discoveryFetchQueue } from "../public/discovery-engine.js";
 import { standaloneQuarters } from "../public/screener-engine.js";
 import { handleScreener } from "../src/screener.js";
 import worker from "../src/worker.js";
@@ -48,6 +48,19 @@ test("soft ranking retains useful companies with one unmet preference and exclud
   record.ratio.debtRatio = -1; assert.equal(discoveryRank(stock, record).candidate, false);
   assert.equal(discoveryRank({ ...stock, risk: { managed: true } }).candidate, false);
   assert.equal(discoveryRank({ ...stock, risk: { preferred: true } }).candidate, false);
+});
+
+test("missing selected financial metrics can be fetched without passing result filters or retrying known failures", () => {
+  const stocks = [stock, { ...stock, code: "000660", market: "KOSDAQ" }, { ...stock, code: "000001", risk: { suspended: true } }];
+  const filters = { profitability: "sound", market: "KOSPI", reserve: "1000", debt: "150", annualRevenue: "2" };
+  assert.equal(rankedDiscovery(stocks, new Map(), "", filters).length, 0);
+  assert.deepEqual(discoveryFetchQueue(stocks, new Map(), "", filters).map(r => r.code), ["005930"]);
+  const records = new Map([[stock.code, { ...complete(), ratio: { reserveRatio: 1500, debtRatio: 200 } }]]);
+  assert.equal(discoveryFetchQueue(stocks, records, "", filters).length, 0, "A known debt failure is not missing evidence");
+  records.set(stock.code, { ...complete(), annual: null, quoteValuation: { per: 8 }, quoteAt: new Date().toISOString(), foreignAt: new Date().toISOString() });
+  assert.deepEqual(discoveryFetchQueue([stock], records, "", { profitability: "sound" }).map(r => r.code), [stock.code]);
+  records.get(stock.code).discoveryAttemptAt = new Date().toISOString();
+  assert.equal(discoveryFetchQueue([stock], records, "", { profitability: "sound" }).length, 0, "Missing optional annual data respects the retry interval");
 });
 
 test("PER PBR ROE and operating margin sort in both directions with invalid or missing figures always last", () => {

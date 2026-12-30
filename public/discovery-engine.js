@@ -1,5 +1,6 @@
-import { growthCheck, annualGrowthCheck, financialGate, DEFAULT_SCREEN, shiftPeriod, profitEvidence, priceEvidence, valuationEvidence } from "./screener-engine.js";
+import { growthCheck, annualGrowthCheck, financialGate, DEFAULT_SCREEN, profitEvidence, priceEvidence, valuationEvidence } from "./screener-engine.js";
 import { mergeMarketRecord, usableMarketQuote, validPrice, validRange } from "./market-data.js";
+import { usableFinancialPeriod, validFinancialCollection, needsFinancialRefresh } from "./financial-data.js";
 
 const finite = Number.isFinite;
 const clamp = (value, low = 0, high = 1) => Math.min(high, Math.max(low, value));
@@ -14,15 +15,17 @@ export function discoveryRecord(stock, saved = {}, now = Date.now()) {
   }
   const publicRatio = result.ratioSource === "NAVER" || (!result.ratioSource && result.financialSource === "NAVER");
   const publicQuarters = result.quartersSource === "NAVER" || (!result.quartersSource && result.financialSource === "NAVER");
-  const oldestPeriod = shiftPeriod(new Date(now).toISOString().slice(0, 7).replace("-", ""), -9);
-  if (publicRatio && (now - Date.parse(result.ratioAt || result.financialAt) >= 7 * 86400000 || !(result.ratio?.period >= oldestPeriod))) result.ratio = null;
-  if (publicQuarters && (now - Date.parse(result.quartersAt || result.financialAt) >= 7 * 86400000 || !(result.quarters?.at(-1)?.period >= oldestPeriod))) { result.quarters = []; result.quartersLoaded = false; }
+  if (publicRatio && (!validFinancialCollection(result.ratioAt || result.financialAt, now) || !usableFinancialPeriod(result.ratio?.period, now))) result.ratio = null;
+  if (publicQuarters && (!validFinancialCollection(result.quartersAt || result.financialAt, now) || !usableFinancialPeriod(result.quarters?.at(-1)?.period, now))) { result.quarters = []; result.quartersLoaded = false; }
   if (base.annual && (!saved.annual || base.annual.period > saved.annual.period || (base.annual.period === saved.annual.period && Date.parse(base.annualAt) >= Date.parse(saved.annualAt || 0)))) {
     result.annual = base.annual; result.annualAt = base.annualAt; result.annualSource = "NAVER";
     result.annualHistory = base.annualHistory || [];
   }
   if (base.valuation && (!saved.valuation || base.valuation.period > saved.valuation.period || (base.valuation.period === saved.valuation.period && Date.parse(base.financialAt) >= Date.parse(saved.financialAt || 0)))) result.valuation = base.valuation;
-  if (result.annualSource === "NAVER" && now - Date.parse(result.annualAt || result.financialAt) >= 7 * 86400000) { result.annual = null; result.annualHistory = []; }
+  if (result.annualSource === "NAVER" && !validFinancialCollection(result.annualAt || result.financialAt, now)) { result.annual = null; result.annualHistory = []; }
+  result.financialRefreshNeeded = (publicRatio && (!result.ratio || now - Date.parse(result.ratioAt || result.financialAt) >= 7 * 86400000))
+    || (publicQuarters && needsFinancialRefresh({ ...result, financialAt: result.quartersAt || result.financialAt }, now))
+    || (result.annualSource === "NAVER" && now - Date.parse(result.annualAt || result.financialAt) >= 7 * 86400000);
   return result;
 }
 
@@ -30,7 +33,7 @@ export function needsDiscoveryFetch(record, now = Date.now()) {
   if (!record) return true;
   if (now - Date.parse(record.discoveryAttemptAt) < 60000 && record.errors?.length) return false;
   const finance = finite(record.ratio?.debtRatio) && finite(record.ratio?.reserveRatio) && growthCheck(record.quarters, "qoq", 2).complete;
-  return !finance || !validPrice(record) || !validRange(record) || !finite(record.foreign5) || !record.quoteValuation || record.quoteSource === "NAVER"
+  return record.financialRefreshNeeded || !finance || !validPrice(record) || !validRange(record) || !finite(record.foreign5) || !record.quoteValuation || record.quoteSource === "NAVER"
     || now - Date.parse(record.quoteAt || 0) > 300000 || now - Date.parse(record.foreignAt || 0) > 300000;
 }
 
@@ -40,6 +43,7 @@ export function discoveryRank(stock, record = {}) {
   const roe = record.ratio?.roe ?? base.roe;
   const reasons = [], missing = [], risks = [];
   const profit = profitEvidence(record), price = priceEvidence(record), valuation = valuationEvidence(record);
+  if (record.financialRefreshNeeded) missing.push("최신 공시 반영 재확인");
   if (profit.quarter?.netIncome < 0) risks.push("최근 분기 순적자");
   if (profit.ttm.operatingIncome < 0 || profit.ttm.netIncome < 0) risks.push("최근 4분기 적자");
   if (profit.annual?.operatingIncome < 0 || profit.annual?.netIncome < 0) risks.push("최근 확정 연간 적자");
@@ -67,10 +71,10 @@ export function discoveryRank(stock, record = {}) {
   if (profit.complete) { parts.profit = profit.pass ? 5 : 0; score += parts.profit; coverage += 5; if (profit.pass) reasons.push("분기·최근 4분기·연간 모두 흑자"); }
   else if (finite(op) && op > 0) reasons.push(latest ? "최근 분기 영업흑자 · 추가 손익 확인" : "마스터 기준 영업흑자 · 개별 손익 미확인");
   const financialQualified = !excluded && q2.pass === true && financialGate(record.ratio, DEFAULT_SCREEN) === true && profit.pass === true;
-  const verified = financialQualified && finite(record.position52) && finite(record.foreign5);
+  const verified = financialQualified && !record.financialRefreshNeeded && finite(record.position52) && finite(record.foreign5);
   return { score: Math.round(score * 10) / 10, coverage, parts, reasons, missing, risks, excluded, verified,
     candidate: !excluded && op > 0,
-    label: excluded ? "제외 사유" : profit.pass === false ? "적자 이력 · 전환 확인" : verified ? "핵심 조건 확인" : financialQualified ? "재무 조건 확인 · 시세 대기" : coverage >= 60 ? "추가 검토" : "기초 후보 · 정밀 미확인", growth: q3.pass ? 3 : q2.pass ? 2 : 0, roe,
+    label: excluded ? "제외 사유" : profit.pass === false ? "적자 이력 · 전환 확인" : record.financialRefreshNeeded ? "저장 재무 기준 · 재확인 필요" : verified ? "핵심 조건 확인" : financialQualified ? "재무 조건 확인 · 시세 대기" : coverage >= 60 ? "추가 검토" : "기초 후보 · 정밀 미확인", growth: q3.pass ? 3 : q2.pass ? 2 : 0, roe,
     profit, price, valuation,
     annualGrowth: Object.fromEntries(["revenue", "operatingIncome"].map(field => [field, [1, 2].map(n => annualGrowthCheck(profit.annual ? (record.annualHistory || []).filter(r => r.period <= profit.annual.period) : [], field, n))])),
     financialQualified, operatingIncome: op, netIncome: latest ? latest.netIncome : base.netIncome,
@@ -100,16 +104,31 @@ export const DISCOVERY_PRESETS = {
   growth: { profitability: "sound", growth: "3" }, annual: { profitability: "sound", annualRevenue: "2", annualOperating: "2" }, low: { profitability: "sound", lowRise: "30", foreign: "foreign5" },
 };
 
-export function matchesDiscovery(row, f = {}) {
-  const minimum = (setting, value) => !setting || (finite(value) && value >= Number(setting));
-  const maximum = (setting, value) => !setting || (finite(value) && value <= Number(setting));
+export function matchesDiscovery(row, f = {}, allowUnknown = false) {
+  const minimum = (setting, value) => !setting || (allowUnknown && !finite(value)) || (finite(value) && value >= Number(setting));
+  const maximum = (setting, value) => !setting || (allowUnknown && !finite(value)) || (finite(value) && value <= Number(setting));
+  const accepted = pass => pass === true || (allowUnknown && pass == null);
   return (!f.market || f.market === row.market) && minimum(f.roe, row.discovery.roe) && minimum(f.margin, row.discovery.operatingMargin)
     && minimum(f.reserve, row.ratio?.reserveRatio) && maximum(f.debt, row.ratio?.debtRatio) && maximum(f.lowRise, row.discovery.price.distanceLow)
-    && minimum(f.cap, finite(row.marketCap) ? row.marketCap / 1e8 : null) && minimum(f.coverage, row.discovery.coverage)
-    && (!f.growth || row.discovery.growth >= Number(f.growth)) && (!f.foreign || (finite(row[f.foreign]) && row[f.foreign] > 0))
-    && (f.profitability !== "sound" || row.discovery.profit.pass === true)
-    && (!f.annualRevenue || row.discovery.annualGrowth.revenue[Number(f.annualRevenue) - 1]?.pass === true)
-    && (!f.annualOperating || row.discovery.annualGrowth.operatingIncome[Number(f.annualOperating) - 1]?.pass === true)
+    && minimum(f.cap, finite(row.marketCap) ? row.marketCap / 1e8 : null) && minimum(f.coverage, allowUnknown ? null : row.discovery.coverage)
+    && (!f.growth || row.discovery.growth >= Number(f.growth) || (allowUnknown && !growthCheck(row.quarters, "qoq", Number(f.growth)).complete))
+    && (!f.foreign || (allowUnknown && !finite(row[f.foreign])) || (finite(row[f.foreign]) && row[f.foreign] > 0))
+    && (f.profitability !== "sound" || accepted(row.discovery.profit.pass))
+    && (!f.annualRevenue || accepted(row.discovery.annualGrowth.revenue[Number(f.annualRevenue) - 1]?.pass))
+    && (!f.annualOperating || accepted(row.discovery.annualGrowth.operatingIncome[Number(f.annualOperating) - 1]?.pass))
     && maximum(f.per, row.discovery.valuation.per) && maximum(f.pbr, row.discovery.valuation.pbr)
-    && (!f.netProfit || (finite(row.discovery.netIncome) && row.discovery.netIncome > 0));
+    && (!f.netProfit || (allowUnknown && !finite(row.discovery.netIncome)) || (finite(row.discovery.netIncome) && row.discovery.netIncome > 0));
+}
+
+// Unknown selected metrics need fetching before they can pass the strict result filters.
+export function discoveryFetchQueue(stocks, records = new Map(), search = "", filters = {}) {
+  return rankedDiscovery(stocks, records, search, { sort: filters.sort, sortDirection: filters.sortDirection })
+    .filter(row => {
+      const missingSelected = (filters.profitability === "sound" && row.discovery.profit.pass == null)
+        || (filters.annualRevenue && row.discovery.annualGrowth.revenue[Number(filters.annualRevenue) - 1]?.pass == null)
+        || (filters.annualOperating && row.discovery.annualGrowth.operatingIncome[Number(filters.annualOperating) - 1]?.pass == null);
+      const retryReady = !(Date.now() - Date.parse(row.discoveryAttemptAt) < 60000);
+      return matchesDiscovery(row, filters, true) && (needsDiscoveryFetch(row) || (missingSelected && retryReady));
+    })
+    .sort((a, b) => Number(matchesDiscovery(b, filters)) - Number(matchesDiscovery(a, filters)));
 }

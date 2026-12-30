@@ -1,4 +1,4 @@
-import { rankedDiscovery, discoveryRecord, needsDiscoveryFetch, matchesDiscovery, DISCOVERY_PRESETS, defaultDiscoveryDirection } from "./discovery-engine.js";
+import { rankedDiscovery, discoveryRecord, needsDiscoveryFetch, discoveryFetchQueue, matchesDiscovery, DISCOVERY_PRESETS, defaultDiscoveryDirection } from "./discovery-engine.js";
 import { csvText } from "./radar-engine.js";
 import { priceCell, valuationCell, profitCell, annualGrowthCell } from "./stock-presentation.js";
 import { initTableNavigation } from "./table-navigation.js";
@@ -39,6 +39,7 @@ export function initDiscovery({ root, api, getRecords, onRecords, onUniverse, pe
     <p class="r-footnote">조건을 바꾸면 저장된 전체 자료에 즉시 적용됩니다. 연간 매출·영업이익은 각각 선택하거나 함께 적용할 수 있습니다. 최근 3개년은 확정 연간 실적 3개를 2회 비교하며, 영업이익은 비교 연도 모두 흑자여야 합니다. 예상치·누락 연도는 통과시키지 않습니다. 52주·수급은 KIS 확인 후 적용됩니다.</p>
     <div class="r-discovery-actions"><button id="discoverRun" class="r-button r-button-primary" disabled>선별 기업 시세·수급 확인</button><button id="discoverMore" class="r-button" disabled>다음 60기업 더 확인</button><button id="discoverStop" class="r-button" hidden>중지</button><button id="discoverExport" class="r-button r-button-quiet" disabled>후보 CSV</button></div>
     <div id="discoverMessage" class="r-notice" role="status" aria-live="polite">전체 재무자료를 불러옵니다. 기본은 최근 분기·최근 4분기·최근 확정 연간의 영업이익과 순이익을 모두 확인한 흑자 기업입니다.</div>
+    <p id="discoverFinancialStatus" class="r-footnote" role="status" hidden></p>
     <div class="r-progress"><div><b id="discoverStage">전체 재무자료 준비</b><span id="discoverPct">0%</span></div><progress id="discoverProgressBar" max="100" value="0" aria-label="옥석 가리기 진행률"></progress><p id="discoverProgress" class="r-footnote"></p></div>
     <div id="discoverStats" class="r-summary-grid"></div>
     <div class="r-section-head"><div><h3>근거를 비교할 검토 후보</h3><p id="discoverBasis"></p></div><label class="r-search"><input id="discoverSearch" type="search" placeholder="기업명 · 종목코드" aria-label="옥석 후보 검색"></label></div>
@@ -64,7 +65,11 @@ export function initDiscovery({ root, api, getRecords, onRecords, onUniverse, pe
   function render() {
     const f = filters(), all = rankedDiscovery(state.index?.stocks || [], getRecords(), "", { sort: f.sort, sortDirection: f.sortDirection }), found = rows(all);
     state.page = Math.max(0, Math.min(state.page, Math.ceil(found.length / 40) - 1));
-    const financialCount = (state.index?.stocks || []).filter(s => { const r = discoveryRecord(s, getRecords().get(s.code)); return Number.isFinite(r.ratio?.reserveRatio) && Number.isFinite(r.ratio?.debtRatio) && r.quarters?.length; }).length;
+    const financialRecords = (state.index?.stocks || []).map(s => discoveryRecord(s, getRecords().get(s.code)));
+    const financialCount = financialRecords.filter(r => Number.isFinite(r.ratio?.reserveRatio) && Number.isFinite(r.ratio?.debtRatio) && r.quarters?.length).length;
+    const refreshCount = financialRecords.filter(r => r.quarters?.length && r.financialRefreshNeeded).length;
+    $("discoverFinancialStatus").hidden = !state.index || (financialCount > 0 && !refreshCount);
+    $("discoverFinancialStatus").textContent = financialCount ? `저장 재무 ${fmt(refreshCount)}기업은 수집 후 7일이 지나 최신 공시 반영을 재확인해야 합니다. 확정 실적은 기준 분기와 함께 비교하며, 시세·수급 확인 시 선택 기업의 재무도 갱신합니다.` : "재무자료가 부족해 조건 충족 여부를 아직 판단할 수 없습니다. 시세·수급 확인을 누르면 부족한 재무부터 조회합니다.";
     $("discoverStats").innerHTML = [["전체 시장", state.index?.total || 0], ["재무 확인", financialCount], ["빠른 조건 결과", found.length], ["성장·재무 충족", all.filter(row => row.discovery.financialQualified).length]].map(([label, value]) => `<div class="r-mini-card"><span>${label}</span><b>${fmt(value)}종목</b></div>`).join("");
     for (const [name, f] of Object.entries(DISCOVERY_PRESETS)) root.querySelector(`[data-preset-count="${name}"]`).textContent = ` ${fmt(all.filter(r => matchesDiscovery(r, f)).length)}`;
     root.querySelectorAll("[data-discover-preset]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.discoverPreset === state.preset)));
@@ -72,7 +77,7 @@ export function initDiscovery({ root, api, getRecords, onRecords, onUniverse, pe
     $("discoverRows").innerHTML = found.slice(state.page * 40, (state.page + 1) * 40).map(row => {
       const d = row.discovery;
       return `<tr><td><b>${escape(row.name)}</b><small>${row.code} · ${row.market}</small></td><td>${priceCell(row)}</td><td data-metric="per">${valuationCell(row, "per")}</td><td data-metric="pbr">${valuationCell(row, "pbr")}</td><td><b>${fmt(d.score, 1)} / 100</b><small>확인율 ${d.coverage}%</small></td><td><b class="${d.verified || d.financialQualified ? "r-ok" : ""}">${d.label}</b>${row.financialUrl ? `<a class="r-footnote" href="${escape(row.financialUrl)}" target="_blank" rel="noopener noreferrer">NAVER 확정 분기 · ${date(row.quarters?.at(-1)?.period)}</a>` : `<small>기초 ${date(row.fundamentals?.period)}</small>`}</td><td data-metric="roe"><b>${fmt(d.roe, 2)}%</b><small>${date(row.ratio?.period || row.fundamentals?.period)}</small></td><td data-metric="margin"><b>${fmt(d.operatingMargin, 2)}%</b><small>분기 ${date(row.quarters?.at(-1)?.period || row.fundamentals?.period)}</small></td><td>${profitCell(row)}</td><td>${d.parts.growth === null ? "비교자료 부족" : d.growth ? `${d.growth}회 동반 증가` : "연속 성장 미충족"}<small>${date(row.quarters?.at(-1)?.period)}</small></td><td class="r-annual-growth">${annualGrowthCell(row)}</td><td>유보 ${fmt(row.ratio?.reserveRatio, 1)}%<small>부채 ${fmt(row.ratio?.debtRatio, 1)}% · ${date(row.ratio?.period)}</small></td><td>${fmt(row.foreign5)}<small>${escape(row.foreign5Source || row.foreignSource || "KIS")} · ${date(row.foreign5AsOf || row.foreignAsOf)}</small></td><td>${escape(d.reasons.slice(0, 4).join(" · ") || "추가 확인 필요")}<small>${escape([...d.risks, ...(d.missing.length ? [`미확인: ${d.missing.join(" · ")}`] : [])].join(" · ") || "핵심 자료 확인")}</small></td><td><button class="r-button r-button-quiet" data-discover-company="${row.code}">기업 검증</button><button class="r-star ${isWatched(row.code) ? "active" : ""}" data-discover-watch="${row.code}" aria-label="${escape(row.name)} 관심 종목">${isWatched(row.code) ? "★" : "☆"}</button></td></tr>`;
-    }).join("") || `<tr><td colspan="15" class="r-table-empty">${state.index ? "선택한 조건을 확인한 기업이 없습니다. 흑자 기준·필터를 확인하거나, 52주·수급 조건을 해제한 뒤 시세·수급을 확인하세요." : "전체 재무자료를 준비하고 있습니다."}</td></tr>`;
+    }).join("") || `<tr><td colspan="15" class="r-table-empty">${state.index ? "선택한 조건을 확인한 기업이 없습니다. 시세·수급 확인을 누르면 조건 판단에 필요한 미확인 자료도 조회합니다." : "전체 재무자료를 준비하고 있습니다."}</td></tr>`;
     $("discoverPages").textContent = `${fmt(found.length)}기업 · ${found.length ? state.page * 40 + 1 : 0}~${Math.min(found.length, (state.page + 1) * 40)} 표시`;
     $("discoverPrev").disabled = !state.page; $("discoverNext").disabled = (state.page + 1) * 40 >= found.length;
     $("discoverExport").disabled = !found.length; $("discoverMore").disabled = state.running || !state.index;
@@ -87,7 +92,7 @@ export function initDiscovery({ root, api, getRecords, onRecords, onUniverse, pe
     });
     tableNavigation.refresh();
     scheduleMarketRefresh();
-    $("discoverSources").textContent = `KIS 전체 목록 수집 ${date(state.index?.generatedAt || state.index?.fetchedAt)}. 재무: ${state.index?.financials?.source || "기업별 조회 자료"}, 수집 ${date(state.index?.financials?.generatedAt)}, ${fmt(state.index?.financials?.available)}기업. 전체 가격은 NAVER 공개 시세 사전 자료 ${fmt(state.index?.quotes?.available)}기업을 먼저 사용하고 현재 페이지를 자동 갱신합니다. KIS 정밀 갱신도 그대로 사용할 수 있습니다. 현재가·52주 범위·수급의 출처와 기준 시점은 각각 표시합니다. 수정주가가 제공되면 해당 52주 범위를 사용합니다. 예상치 제외·NAVER 금액은 억원, KIS 보완 시 원자료 단위. 7일 넘은 사전 자료는 새 선별에 쓰지 않습니다.`;
+    $("discoverSources").textContent = `KIS 전체 목록 수집 ${date(state.index?.generatedAt || state.index?.fetchedAt)}. 재무: ${state.index?.financials?.source || "기업별 조회 자료"}, 수집 ${date(state.index?.financials?.generatedAt)}, ${fmt(state.index?.financials?.available)}기업. 전체 가격은 NAVER 공개 시세 사전 자료 ${fmt(state.index?.quotes?.available)}기업을 먼저 사용하고 현재 페이지를 자동 갱신합니다. KIS 정밀 갱신도 그대로 사용할 수 있습니다. 현재가·52주 범위·수급의 출처와 기준 시점은 각각 표시합니다. 수정주가가 제공되면 해당 52주 범위를 사용합니다. 예상치 제외·NAVER 금액은 억원, KIS 보완 시 원자료 단위. 수집 후 7일이 지난 확정 재무는 재확인 필요로 표시하고 개별 조회 시 갱신합니다. 최근 분기가 9개월 넘게 지난 재무와 7일 넘은 사전 시세는 제외합니다.`;
   }
   function scheduleMarketRefresh() {
     clearTimeout(marketTimer);
@@ -148,19 +153,16 @@ export function initDiscovery({ root, api, getRecords, onRecords, onUniverse, pe
     try {
       if (!state.index) { message("전체 시장 재무자료를 불러옵니다."); progress(0, 1, "1단계 · 전체 재무자료 준비"); }
       await loadIndex();
-      let all = rows();
+      const all = rows();
       const f = filters();
-      if (!all.length && (f.lowRise || f.foreign)) {
-        // A selected condition must not prevent fetching the very data needed to evaluate it.
-        all = rankedDiscovery(state.index.stocks, getRecords(), $("discoverSearch").value, { ...f, lowRise: "", foreign: "" }).filter(row => {
-          const rise = row.discovery.price.distanceLow, flow = row[f.foreign];
-          const missing = (f.lowRise && !Number.isFinite(rise)) || (f.foreign && !Number.isFinite(flow));
-          return missing && (!f.lowRise || !Number.isFinite(rise) || rise <= Number(f.lowRise)) && (!f.foreign || !Number.isFinite(flow) || flow > 0);
-        });
+      const queue = discoveryFetchQueue(state.index.stocks, getRecords(), $("discoverSearch").value, f).slice(0, 60);
+      if (!queue.length) {
+        const pending = !all.length && rankedDiscovery(state.index.stocks, getRecords(), $("discoverSearch").value).some(row => matchesDiscovery(row, f, true));
+        progress(pending ? 0 : 1, 1, pending ? "미확인 자료 · 재조회 대기" : all.length ? "선별 완료 · 추가 조회 없음" : "조건 비교 완료 · 충족 기업 없음");
+        message(pending ? "선택 조건에 필요한 자료를 아직 확인하지 못했습니다. 잠시 후 시세·수급 확인을 눌러 다시 조회하세요." : all.length ? "저장된 자료로 후보를 비교했습니다. 시세·수급은 5분 동안 재사용합니다." : "확인한 자료에서 선택한 조건을 충족하는 기업이 없습니다. 조건을 바꾸면 다시 비교합니다.");
+        return;
       }
-      const queue = all.filter(stock => needsDiscoveryFetch(stock)).slice(0, 60);
-      if (!queue.length) { progress(1, 1, "선별 완료 · 추가 조회 없음"); message(all.length ? "저장된 자료로 후보를 비교했습니다. 시세·수급은 5분 동안 재사용합니다." : "선택한 조건의 확인 자료가 없습니다. 재무 조건부터 좁힌 뒤 시세·수급을 확인하세요."); return; }
-      message(`빠른 조건으로 ${fmt(all.length)}기업을 추렸습니다. 이번 ${queue.length}기업의 시세·수급과 부족한 재무자료를 확인합니다.`);
+      message(`현재 조건 충족 ${fmt(all.length)}기업 · 이번 ${queue.length}기업의 시세·수급과 부족한 재무자료를 확인합니다. 미확인 자료는 확인 후 결과에 반영합니다.`);
       $("discoverErrors").textContent = "";
       const started = Date.now();
       const update = () => {
@@ -240,7 +242,11 @@ export function initDiscovery({ root, api, getRecords, onRecords, onUniverse, pe
   return { isRunning: () => state.running, render, ready(index) {
     if (index?.stocks?.some(stock => stock.fundamentals)) state.index = index;
     $("discoverRun").disabled = false; render();
-    loadIndex().then(() => { if (!state.running) { progress(1, 1, "1단계 · 전체 재무 선별 준비 완료", "재무 조건은 즉시 적용됩니다. 시세·수급 확인을 누르면 선별 기업을 갱신합니다."); message("전체 재무자료를 준비했습니다. 빠른 조건으로 즉시 추리거나 시세·수급 확인을 시작하세요."); } })
+    loadIndex().then(() => { if (!state.running) {
+      const available = state.index.stocks.some(s => discoveryRecord(s, getRecords().get(s.code)).quarters?.length);
+      progress(available ? 1 : 0, 1, available ? "1단계 · 전체 재무 선별 준비 완료" : "재무자료 보완 필요", "재무 조건은 확인된 자료에 적용됩니다. 시세·수급 확인을 누르면 부족한 재무도 조회합니다.");
+      message(available ? "전체 재무자료를 준비했습니다. 빠른 조건으로 즉시 추리거나 시세·수급 확인을 시작하세요." : "전체 종목 목록을 불러왔습니다. 재무자료가 부족하므로 시세·수급 확인을 눌러 재무 조회를 시작하세요.");
+    } })
       .catch(error => { if (!state.running) {
         const saved = state.index?.stocks?.length;
         $("discoverStage").textContent = saved ? "저장 자료 표시 중 · 최신 자료 연결 확인 필요" : "전체 재무자료 연결 확인 필요";

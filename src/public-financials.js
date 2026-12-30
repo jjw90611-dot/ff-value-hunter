@@ -1,4 +1,5 @@
 import { shiftPeriod } from "../public/screener-engine.js";
+export { usableFinancials } from "../public/financial-data.js";
 
 function financialTable(data, code, type, now) {
   if (data?.itemCode !== code || data.financePeriodType !== type) throw new Error("재무자료 종목·분기 유형 불일치");
@@ -48,10 +49,4 @@ export async function fetchPublicFinancials(code, fetcher = fetch) {
   const annualHistory = annual.status === "fulfilled" ? parsePublicAnnualHistory(annual.value, code, now) : [];
   const latestAnnual = annualHistory.at(-1) || null;
   return { ...result, schemaVersion: 3, annual: latestAnnual, annualHistory, annualAt: now.toISOString(), annualStatus: annual.status === "fulfilled" ? latestAnnual ? "available" : "missing" : "unavailable", annualUrl: `https://m.stock.naver.com/domestic/stock/${code}/finance/annual` };
-}
-
-export function usableFinancials(record, now = Date.now()) {
-  const last = record?.quarters?.at(-1)?.period;
-  return Boolean(last && last >= shiftPeriod(new Date(now).toISOString().slice(0, 7).replace("-", ""), -9)
-    && now - Date.parse(record.financialAt) < 7 * 86400000 && Date.parse(record.financialAt) <= now + 3600000);
 }

@@ -3,6 +3,7 @@ import { validateScreen, standaloneQuarters, fiscalMonth, latestFinancialRatio, 
 import bundledUniverse from "./data/stock-universe.json" with { type: "json" };
 import { kisFailure, kisRows } from "./kis-errors.js";
 import { usableFinancials } from "./public-financials.js";
+import { needsFinancialRefresh } from "../public/financial-data.js";
 import { mergeMarketRecord, usableMarketQuote, validPrice, validRange } from "../public/market-data.js";
 
 const memory = new Map(), pending = new Map();
@@ -106,7 +107,7 @@ async function scanStock(env, code, filters, services, refreshPrice, options = {
       if (result.cached) record.cacheHits++;
       return result;
     } catch (error) {
-      const detail = name === "financials" ? { stage: name, kind: "public_financials", systemic: false, httpStatus: Number.isInteger(error.httpStatus) ? error.httpStatus : null, message: "공개 재무 연결 보류 · 기존 KIS 재무 경로로 확인합니다." } : kisFailure(error, name, env);
+      const detail = name === "financials" ? { stage: name, kind: "public_financials", systemic: false, httpStatus: Number.isInteger(error.httpStatus) ? error.httpStatus : null, message: "공개 재무 연결 보류 · 저장 재무 또는 KIS 자료로 보완합니다." } : kisFailure(error, name, env);
       const label = name === "financials" ? "공개 재무" : name === "ratios" ? "재무비율" : name === "quarters" ? "분기 손익" : name === "quote" ? "시세" : name === "identity" ? "결산월" : "외국인 수급";
       record.errorDetails.push(detail);
       record.errors.push(`${label}: ${detail.message}${detail.code ? ` (${detail.code})` : ""}${detail.httpStatus ? ` [HTTP ${detail.httpStatus}]` : ""}`);
@@ -115,13 +116,15 @@ async function scanStock(env, code, filters, services, refreshPrice, options = {
   };
   const today = seoulDate();
   let financial = services.financialSnapshot?.records?.[code];
-  if (!usableFinancials(financial)) {
-    financial = services.publicFinancials ? (await read("financials", 21600, () => services.publicFinancials(code)))?.data : null;
+  if (needsFinancialRefresh(financial) || !financial?.annual) {
+    const latest = services.publicFinancials ? (await read("financials", 21600, () => services.publicFinancials(code)))?.data : null;
+    if (usableFinancials(latest)) financial = latest;
   }
   if (!usableFinancials(financial)) financial = null;
   if (financial) {
     record.financialSource = financial.financialSource; record.financialUrl = financial.financialUrl; record.financialUnit = financial.financialUnit;
     record.financialAt = financial.financialAt;
+    record.financialRefreshNeeded = needsFinancialRefresh(financial);
     record.annual = financial.annual || null; record.annualHistory = financial.annualHistory || []; record.annualAt = financial.annualAt; record.annualSource = "NAVER";
     record.valuation = financial.valuation;
     record.ratioSource = "NAVER"; record.quartersSource = "NAVER";

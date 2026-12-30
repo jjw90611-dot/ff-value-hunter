@@ -5,6 +5,7 @@ import financials from "../src/data/market-financials.json" with { type: "json" 
 import quotes from "../src/data/market-quotes.json" with { type: "json" };
 import { rankedDiscovery } from "../public/discovery-engine.js";
 import { validPrice, validRange } from "../public/market-data.js";
+import { handleScreener } from "../src/screener.js";
 
 test("deployed market data has prices and real 52-week ranges for every screenable candidate, including the reported missing companies", t => {
   t.mock.method(Date, "now", () => Date.parse(quotes.generatedAt));
@@ -18,4 +19,15 @@ test("deployed market data has prices and real 52-week ranges for every screenab
     const row = sound.find(row => row.code === code); assert.ok(row, `${code} is present in the sound candidates`);
     assert.ok(validPrice(row) && validRange(row)); assert.ok(Number.isFinite(row.foreign5));
   }
+});
+
+test("the deployed discovery API still exposes confirmed financials three weeks after collection without outbound calls", async t => {
+  t.mock.method(Date, "now", () => Date.parse(financials.generatedAt) + 21 * 86400000);
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("Discovery must use its bundled data"); });
+  const response = await handleScreener(new Request("https://test.invalid/api/screener/discovery"), {}, { financialSnapshot: financials, quoteSnapshot: quotes });
+  const index = await response.json();
+  assert.equal(response.status, 200);
+  assert.ok(index.financials.available > 2000);
+  assert.ok(rankedDiscovery(index.stocks, new Map(), "", { profitability: "sound" }).length > 500);
+  assert.equal(index.quotes.available, 0, "Expired market prices still require live refresh");
 });
