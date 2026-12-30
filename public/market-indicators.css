@@ -1,0 +1,34 @@
+.mi-board { margin-bottom: 22px; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--paper-solid); box-shadow: var(--shadow-soft); overflow: hidden; }
+.mi-board summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 18px 22px; list-style: none; cursor: pointer; }
+.mi-board summary::-webkit-details-marker { display: none; }
+.mi-board summary > span:first-child { display: flex; align-items: baseline; gap: 12px; }
+.mi-board summary small { color: #19725e; font-size: 10px; letter-spacing: .08em; font-weight: 850; }
+.mi-board summary b { font-size: 17px; letter-spacing: -.04em; }
+.mi-summary-note { color: var(--muted); font-size: 11px; }
+.mi-summary-note > span { display: inline-block; margin-left: 12px; font-size: 17px; transition: transform .15s; }
+.mi-board details[open] .mi-summary-note > span { transform: rotate(180deg); }
+.mi-body { border-top: 1px solid var(--line); padding: 0 20px 14px; }
+.mi-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0 12px; }
+.mi-toolbar > span { color: var(--muted); font-size: 11px; line-height: 1.6; }
+.mi-toolbar button { border: 1px solid var(--line); border-radius: 7px; color: var(--navy); background: #f6f8fc; padding: 7px 11px; font: inherit; font-size: 11px; font-weight: 800; white-space: nowrap; }
+.mi-toolbar button:disabled { opacity: .5; cursor: wait; }
+.mi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 16px; }
+.mi-card { min-width: 0; }
+.mi-card h2 { margin: 0 0 9px; color: var(--navy); font-size: 12px; letter-spacing: -.025em; }
+.mi-board table { width: 100%; min-width: 0; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.mi-board :is(th,td) { padding: 9px 3px; border-bottom: 1px solid var(--line); background: transparent; text-align: right; white-space: nowrap; font-weight: 500; }
+.mi-board thead th { font-size: 9px; color: var(--muted); padding-top: 0; padding-bottom: 7px; }
+.mi-board th:first-child { text-align: left; }
+.mi-board tbody th { color: var(--ink); font-size: 11px; }
+.mi-board tbody th a { color: inherit; text-decoration: none; }
+.mi-board tbody th a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.mi-board .mi-time { display: block; margin-top: 4px; font-size: 9px; font-weight: 400; color: var(--muted); }
+.mi-board .mi-up { color: #e32a49; }
+.mi-board .mi-down { color: #1767ef; }
+.mi-board .mi-flat { color: var(--ink); }
+.mi-board .mi-unknown { color: var(--muted); }
+.mi-board .mi-stale { color: #96600a; }
+.mi-board .mi-footnote { color: var(--muted); font-size: 10px; line-height: 1.8; margin: 12px 0 0; }
+.mi-card .mi-empty { padding: 22px 4px; text-align: left; }
+@media (max-width: 1250px) { .mi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 26px; } .mi-board :is(th,td) { padding: 9px 5px; } }
+@media (max-width: 600px) { .mi-board { border-radius: 12px; } .mi-board summary { padding: 15px; } .mi-board summary > span:first-child { display: block; } .mi-board summary small { display: block; margin-bottom: 5px; font-size: 9px; } .mi-board summary b { font-size: 16px; } .mi-summary-note { font-size: 0; } .mi-summary-note > span { font-size: 19px; margin-left: 0; } .mi-body { padding: 0 13px 13px; } .mi-grid { grid-template-columns: minmax(0, 1fr); gap: 20px; } .mi-board table { font-size: 12px; } .mi-board tbody th { font-size: 12px; } .mi-board thead th { font-size: 10px; } .mi-board :is(th,td) { padding: 9px 4px; } .mi-toolbar { align-items: flex-start; } .mi-toolbar > span { font-size: 10px; } }

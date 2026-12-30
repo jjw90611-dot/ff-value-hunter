@@ -10,6 +10,7 @@ import { fetchCompanyNews } from "./company-news.js";
 import { fetchResearchProfile } from "./company-research.js";
 import { handleThemes } from "./themes.js";
 import { handleCharts } from "./charts.js";
+import { handleMarketIndicators } from "./market-indicators.js";
 
 const KIS_BASE = "https://openapi.koreainvestment.com:9443";
 const DART_BASE = "https://opendart.fss.or.kr/api";
@@ -56,6 +57,8 @@ export default {
       }
 
       assertAccess(request, env);
+
+      if (url.pathname === "/api/market-indicators") return handleMarketIndicators(request);
 
       if (url.pathname === "/api/charts" || url.pathname.startsWith("/api/charts/")) return handleCharts(request, env, { kisInvestor });
 

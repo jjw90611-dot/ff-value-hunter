@@ -9,6 +9,37 @@ import quoteSnapshot from "../src/data/market-quotes.json" with { type: "json" }
 import themeCloses from "../src/data/theme-closes.json" with { type: "json" };
 import { readFile } from "node:fs/promises";
 import { chartShard } from "../public/chart-engine.js";
+import { MARKET_INDICATORS } from "../src/market-indicators-provider.js";
+import { indicatorSource, definitionForUrl } from "./market-indicators-fixtures.js";
+
+test("Cloudflare market indicators fetch the complete board, share cached batches and keep private headers off public providers", async () => {
+  const { outputFiles } = await build({ entryPoints: ["src/worker.js"], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022" });
+  let calls = 0;
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    name: "market-indicators-runtime", modules: true, script: outputFiles[0].text, compatibilityDate: "2026-09-08", cf: false,
+    bindings: { APP_ACCESS_KEY: "market-runtime-access" },
+    outboundService: async request => {
+      calls++; const url = new URL(request.url);
+      assert.equal(request.headers.get("x-app-key"), null); assert.equal(request.headers.get("authorization"), null);
+      if (url.origin === "https://scanner.tradingview.com") {
+        assert.equal(url.pathname, "/global/scan"); const input = await request.json(); assert.equal(input.symbols.tickers.length, 6);
+        return Response.json({ data: MARKET_INDICATORS.filter(d => d.provider === "TRADINGVIEW").map(d => indicatorSource(d)) });
+      }
+      assert.equal(url.origin, "https://api.stock.naver.com");
+      const definition = definitionForUrl(url); assert.ok(definition); return Response.json(indicatorSource(definition));
+    },
+  }));
+  try {
+    assert.equal((await mf.dispatchFetch("https://test.invalid/api/market-indicators")).status, 401); assert.equal(calls, 0);
+    const headers = { "x-app-key": "market-runtime-access" };
+    const result = await (await mf.dispatchFetch("https://test.invalid/api/market-indicators", { headers })).json();
+    assert.equal(result.indicators.length, 16); assert.equal(result.failures, 0); assert.equal(calls, 11);
+    assert.equal(result.indicators.find(r => r.id === "bitcoin").observedAt, null);
+    await mf.dispatchFetch("https://test.invalid/api/market-indicators", { headers }); assert.equal(calls, 11);
+    assert.equal((await mf.dispatchFetch("https://test.invalid/api/market-indicators", { method: "POST", headers })).status, 405);
+    assert.ok(!JSON.stringify(result).includes("market-runtime-access"));
+  } finally { await mf.dispose(); }
+});
 
 test("Cloudflare chart routes read stored shards without outbound traffic and isolate KIS gross-volume requests", async () => {
   const { outputFiles } = await build({ entryPoints: ["src/worker.js"], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022" });

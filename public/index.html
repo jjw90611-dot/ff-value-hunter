@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/radar.css" />
   <link rel="stylesheet" href="/themes.css" />
   <link rel="stylesheet" href="/charts.css" />
+  <link rel="stylesheet" href="/market-indicators.css" />
 </head>
 <body>
   <div class="page-glow page-glow-a"></div>
@@ -28,6 +29,17 @@
         <a class="ghost-link" href="#diagnostics">API 상태</a>
       </div>
     </nav>
+
+    <section id="marketIndicators" class="mi-board" aria-labelledby="marketIndicatorsTitle">
+      <details id="marketIndicatorsDisclosure" open>
+        <summary><span><small>GLOBAL MARKETS</small><b id="marketIndicatorsTitle">미국 · 글로벌 시장지표</b></span><span class="mi-summary-note">지수 · 환율 · 원자재 · 금리 <span aria-hidden="true">⌄</span></span></summary>
+        <div class="mi-body">
+          <div class="mi-toolbar"><span id="marketIndicatorsStatus" role="status" aria-live="polite">시장지표를 불러옵니다.</span><button id="marketIndicatorsRefresh" type="button">새로고침</button></div>
+          <div id="marketIndicatorsGrid" class="mi-grid"></div>
+          <p class="mi-footnote">3분 주기 자동 확인 · 제공처 지연 시세 포함 · 한국시간(KST). ‘수집’은 시세 관측시각이 제공되지 않는 지표의 조회 시각입니다. 국채 변동폭은 %p, 등락률은 전일 대비 %입니다. 금·은은 USD/트로이온스, WTI는 USD/배럴, 비트코인·KORU는 USD입니다. 비트코인은 UTC 일봉의 전일 종가와 비교합니다.</p>
+        </div>
+      </details>
+    </section>
 
     <div class="workspace-tabs" role="tablist" aria-label="분석 도구 선택">
       <button id="valueTab" role="tab" aria-selected="true" aria-controls="valuePanel" tabindex="0">FF Value Hunter <small>가치투자 · 기업 검증</small></button>
@@ -317,5 +329,6 @@
   <script src="/analyst.js" type="module"></script>
   <script src="/themes.js" type="module"></script>
   <script src="/charts.js" type="module"></script>
+  <script src="/market-indicators.js" type="module"></script>
 </body>
 </html>

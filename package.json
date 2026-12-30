@@ -15,6 +15,7 @@
     "themes:market": "node scripts/collect-theme-market.mjs",
     "themes:resolve": "node scripts/resolve-theme-symbols.mjs",
     "charts:update": "node scripts/update-chart-data.mjs",
+    "markets:update": "node scripts/update-market-indicators.mjs",
     "test": "node --test tests/*.test.js",
     "test:browser": "playwright test"
   },
