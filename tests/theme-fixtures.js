@@ -8,7 +8,7 @@ export function themeRecord(stock, change = 1) {
   return { market: stock.market, code: stock.code, currency: stock.market === "US" ? "USD" : "KRW", source: "NAVER", fetchedAt: new Date(themeNow).toISOString(), history, latest: { ...history[0], intraday: false } };
 }
 export function themeFixture() {
-  const ids = new Set(["judal-kr-39", "judal-kr-214", "judal-kr-68", "judal-us-1028", "judal-us-20845", "judal-us-1529", "judal-us-1031"]);
+  const ids = new Set(["judal-kr-39", "judal-kr-214", "judal-kr-68", "judal-us-1028", "judal-us-20845", "judal-us-1529", "judal-us-1031", "judal-us-20831"]);
   const catalog = { ...THEME_CATALOG, themes: THEME_CATALOG.themes.filter(t => !t.source || ids.has(t.id)) };
   const stocks = [...new Map(catalog.themes.flatMap(t => [...t.us, ...t.kr]).map(s => [stockKey(s), s])).values()];
   catalog.sourceSummary = { ...catalog.sourceSummary, KR: catalog.themes.filter(t => t.source?.market === "KR").length, US: catalog.themes.filter(t => t.source?.market === "US").length };

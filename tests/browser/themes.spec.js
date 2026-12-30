@@ -14,7 +14,8 @@ async function setup(page, { auth = false, failures = false } = {}) {
     const codes = request.postDataJSON().codes;
     return route.fulfill({ json: { ok: true, records: failures ? [] : codes.map(k => fixture.snapshot.records[k]).filter(Boolean), failures: failures ? codes.map(code => ({ code, message: "제공처 연결 보류" })) : [] } });
   });
-  await page.goto("/#themes"); return { fixture, errors, calls };
+  await page.goto("/#themes"); await expect(page.locator('[data-theme-view="US"]')).toHaveAttribute("aria-pressed", "true");
+  await page.locator('[data-theme-view="bridge"]').click(); return { fixture, errors, calls };
 }
 
 test("the real Worker serves every source classification with saved closes and no per-stock fanout", async ({ page }) => {
@@ -35,6 +36,53 @@ test("the real Worker serves every source classification with saved closes and n
   await expect(page.locator('#themeDetail a[href="https://m.stock.naver.com/domestic/stock/373220/total"]')).toContainText("LG에너지솔루션");
   expect(quoteCalls).toEqual([]); expect(errors).toEqual([]);
   await page.screenshot({ path: "test-results/theme-full-catalog-real.png", fullPage: false });
+});
+
+test("the real US directory opens by default and exposes all energy members and every unique US stock", async ({ page }) => {
+  const errors = [], quoteCalls = [];
+  page.on("pageerror", e => errors.push(e.message)); await page.clock.install({ time: Date.parse(themeCloses.generatedAt) + 1000 });
+  await page.route("**/api/themes/quotes", async route => { quoteCalls.push(route.request().url()); await route.fulfill({ json: { ok: true, records: [], failures: [] } }); });
+  await page.setViewportSize({ width: 1400, height: 1100 }); await page.goto("/#themes");
+  await expect(page.locator('[data-theme-view="US"]')).toHaveAttribute("aria-pressed", "true");
+  const us = THEME_CATALOG.themes.filter(t => t.source?.market === "US"), energy = us.find(t => t.id === "judal-us-20831");
+  const all = [...new Map(us.flatMap(t => t.us).map(s => [s.ticker, s])).values()];
+  await expect(page.locator("#themeSectorShortcuts button")).toHaveCount(us.filter(t => t.kind === "섹터").length);
+  await expect(page.locator("#themeSectorShortcuts")).toContainText(`${all.length.toLocaleString("ko-KR")}종목`);
+  await expect(page.locator("#themeDetail")).toBeHidden();
+  await page.locator("#themeDirectoryTitle").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-results/theme-us-complete-desktop.png" });
+  for (const kind of ["테마", "산업", "섹터"]) {
+    await page.locator("#themeKind").selectOption(kind);
+    await expect(page.locator("#themeDirectoryMeta")).toContainText(`${us.filter(t => t.kind === kind).length}/${us.length}개 분류`);
+  }
+  await page.locator('#themeSectorShortcuts [data-theme-select="judal-us-20831"]').click();
+  await expect(page.locator("#themeDetail h2")).toHaveText("에너지");
+  await expect(page.locator("#themeDetail .t-stock-panel-head")).toContainText(`전체 ${energy.us.length}종목`);
+  await expect(page.locator("#themeDetail tbody tr")).toHaveCount(40);
+  await expect(page.locator('#themeDetail a[href="https://m.stock.naver.com/worldstock/stock/XOM/total"]')).toBeVisible();
+  await page.locator('#themeDetail nav').first().getByRole("button", { name: "마지막", exact: true }).click();
+  await expect(page.locator("#themeDetail tbody tr")).toHaveCount(energy.us.length % 40 || 40);
+  await expect(page.locator("#themeDetail tbody")).toContainText(energy.us.at(-1).ticker);
+  await page.locator("#themeMemberSearch").fill("XOM");
+  await expect(page.locator("#themeDetail tbody tr")).toHaveCount(1);
+  const selectedDownload = page.waitForEvent("download"); await page.locator("#themeMemberExport").click();
+  expect((await readFile(await (await selectedDownload).path(), "utf8")).split(/\r?\n/).filter(Boolean)).toHaveLength(energy.us.length + 1);
+  await page.locator('[data-directory-view="stocks"]').click();
+  await expect(page.locator("#themeDirectoryMeta")).toContainText(`${all.length.toLocaleString("ko-KR")}개 검색 결과`);
+  await expect(page.locator("#themeDirectory tbody tr")).toHaveCount(40);
+  const download = page.waitForEvent("download"); await page.locator("#themeExport").click();
+  const csv = await readFile(await (await download).path(), "utf8");
+  expect(csv.split(/\r?\n/).filter(Boolean)).toHaveLength(all.length + 1);
+  for (const stock of all) expect(csv).toContain(stock.ticker);
+  const unsupported = all.find(s => s.resolution === "unavailable");
+  await page.locator("#themeSearch").fill(unsupported.ticker); await expect(page.locator("#themeDirectory")).toContainText("네이버 연결 미지원");
+  await page.locator("#themeSearch").fill("XOM"); await expect(page.locator("#themeDirectory tbody tr")).toHaveCount(1);
+  await expect(page.locator('#themeDirectory a[href="https://m.stock.naver.com/worldstock/stock/XOM/total"]')).toHaveAttribute("target", "_blank");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("#themeDirectoryTitle").scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await page.screenshot({ path: "test-results/theme-us-complete-mobile.png" });
+  expect(errors).toEqual([]); expect(quoteCalls).toEqual([]);
 });
 
 test("the bridge keeps completed US closes, Korean counterparts and direct Naver links", async ({ page }) => {
@@ -61,8 +109,8 @@ test("country directories separate source kinds and member pagination and CSV re
   await page.locator("#themeSearch").fill("ETF");
   await page.locator('#themeDirectory [data-theme-select="judal-us-1529"]').click();
   await expect(page.locator("#themeDetail tbody tr")).toHaveCount(40);
-  await page.locator('#themeDetail [data-page-scope="US"][data-page="2"]').click();
-  await expect(page.locator('#themeDetail nav')).toContainText("2 /");
+  await page.locator('#themeDetail [data-page-scope="US"][data-page="2"]').first().click();
+  await expect(page.locator('#themeDetail nav').first()).toContainText("2 /");
   await page.locator("#themeSearch").fill("ETF");
   const download = page.waitForEvent("download"); await page.locator("#themeExport").click();
   const file = await download, csv = await readFile(await file.path(), "utf8");

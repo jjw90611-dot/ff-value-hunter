@@ -8,7 +8,7 @@ import snapshot from "../src/data/theme-closes.json" with { type: "json" };
 import { parseThemeHistory, fetchThemeQuote } from "../src/theme-quotes.js";
 import { handleThemes } from "../src/themes.js";
 import worker from "../src/worker.js";
-import { buildThemeView, filterThemeView, mergeThemeRecords, naverStockUrl, isCompletedSession, stockKey, themeMembershipIndex, relatedThemes } from "../public/theme-engine.js";
+import { buildThemeView, filterThemeView, filterThemeStocks, mergeThemeRecords, naverStockUrl, isCompletedSession, stockKey, themeMembershipIndex, relatedThemes } from "../public/theme-engine.js";
 import { themeNow, themeDates, themeFixture, themeRecord } from "./theme-fixtures.js";
 
 const stock = THEME_STOCKS.find(s => s.code === "NVDA.O");
@@ -42,6 +42,26 @@ test("overlap index counts a stock once and preserves same-name industry/theme c
   const battery = THEME_CATALOG.themes.find(t => t.id === "judal-kr-39"), related = relatedThemes(battery, THEME_CATALOG, "KR");
   assert.ok(related.length > 0); assert.ok(related.every(t => t.similarity > 0 && t.similarity <= 1 && t.shared <= t.total));
   assert.ok(related.every(t => t.id !== battery.id));
+});
+
+test("the complete US stock directory includes single memberships and unsupported symbols, with every energy constituent", () => {
+  const index = themeMembershipIndex(THEME_CATALOG), session = { date: "2026-12-29" };
+  const rows = filterThemeStocks(index, snapshot.records, session, { market: "US" }, Date.parse(snapshot.generatedAt));
+  const original = Object.values(judal.stocks).filter(s => s.market === "US");
+  assert.equal(rows.length, original.length);
+  assert.deepEqual(new Set(rows.map(e => e.stock.ticker)), new Set(original.map(s => s.ticker)));
+  assert.equal(new Set(rows.map(e => stockKey(e.stock))).size, rows.length);
+  assert.ok(rows.some(e => e.themes.length === 1)); assert.ok(rows.some(e => e.stock.resolution === "unavailable"));
+  const energy = THEME_CATALOG.themes.find(t => t.id === "judal-us-20831");
+  assert.ok(energy.us.length >= 150); assert.equal(energy.us.length, energy.source.expected);
+  assert.ok(energy.us.some(s => s.ticker === "XOM"));
+  for (const stock of energy.us) assert.ok(rows.some(e => e.stock.ticker === stock.ticker && e.themes.some(t => t.id === energy.id)));
+  const search = filterThemeStocks(index, snapshot.records, session, { market: "US", search: "XOM", kind: "섹터" }, themeNow);
+  assert.equal(search.length, 1); assert.equal(search[0].stock.ticker, "XOM");
+  const sectors = filterThemeStocks(index, {}, session, { market: "US", kind: "섹터" }, themeNow);
+  assert.ok(sectors.every(e => e.themes.some(t => t.kind === "섹터")));
+  const missing = filterThemeStocks(index, {}, session, { market: "US", sort: "fall" }, themeNow);
+  assert.equal(missing.length, original.length); assert.ok(missing.every(e => e.row.close === null));
 });
 
 test("source parsers read table facts only and discover all pagination without importing editorial descriptions", () => {

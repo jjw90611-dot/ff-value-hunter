@@ -86,6 +86,16 @@ export function themeMembershipIndex(catalog) {
   return index;
 }
 
+export function filterThemeStocks(index, records, session, { market = "US", search = "", sector = "", kind = "", sort = "rise" } = {}, now = Date.now()) {
+  const term = search.trim().toLowerCase();
+  return [...index.values()].filter(entry => entry.stock.market === market).flatMap(entry => {
+    const matching = entry.themes.filter(t => (!kind || t.kind === kind) && (!sector || t.sector === sector));
+    if (!matching.length || (term && ![entry.stock.name, entry.stock.ticker, ...entry.themes.map(t => t.name)].join(" ").toLowerCase().includes(term))) return [];
+    return [{ ...entry, row: themeStockRow(entry.stock, records, session.date, now) }];
+  }).sort((a, b) => sort === "name" ? a.stock.name.localeCompare(b.stock.name, "ko") : sort === "members" ? b.themes.length - a.themes.length || a.stock.name.localeCompare(b.stock.name, "ko")
+    : Number(a.row.stale) - Number(b.row.stale) || (finite(a.row.close?.changePct) && finite(b.row.close?.changePct) ? (sort === "fall" ? 1 : -1) * (a.row.close.changePct - b.row.close.changePct) : finite(a.row.close?.changePct) ? -1 : finite(b.row.close?.changePct) ? 1 : 0) || a.stock.name.localeCompare(b.stock.name, "ko"));
+}
+
 export function relatedThemes(selected, catalog, market) {
   const selectedKeys = new Set(selected[market.toLowerCase()].map(stockKey));
   return catalog.themes.filter(t => t.id !== selected.id && t.source?.market === market).flatMap(t => {
