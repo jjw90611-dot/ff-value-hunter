@@ -9,13 +9,15 @@ const date = n => n ? n.slice(0, 10).replaceAll("-", ".") : "미확인";
 const tone = n => !Number.isFinite(n) ? "unknown" : n > 0 ? "up" : n < 0 ? "down" : "flat";
 const link = s => naverStockUrl(s) ? `<a href="${escape(naverStockUrl(s))}" target="_blank" rel="noopener noreferrer">${escape(s.name)}<span aria-hidden="true"> ↗</span></a>` : `<span>${escape(s.name)} <small>네이버 연결 미지원</small></span>`;
 const PAGE_SIZE = 24, MEMBER_PAGE_SIZE = 40;
-const state = { catalog: null, records: {}, mode: "US", directoryView: "themes", selected: null, memberSearch: "", loaded: false, running: false, stopped: false, refreshAt: 0, generatedAt: null, page: 1, memberPages: { US: 1, KR: 1 }, memberships: new Map(), view: null };
-let loading, searchTimer;
+const state = { catalog: null, records: {}, mode: "US", directoryView: "themes", selected: null, memberSearch: "", loaded: false, running: false, stopped: false, refreshAt: 0, generatedAt: null, lastCheckedAt: 0, checkError: false, page: 1, memberPages: { US: 1, KR: 1 }, memberships: new Map(), view: null };
+let loading, checking, searchTimer;
+const updatedTime = value => Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(value)) + " KST" : "미확인";
 
 root.innerHTML = `<div class="radar-app theme-app" id="themeApp" data-theme="dark">
-  <header class="r-header"><div class="r-brand"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="12" cy="24" r="8"/><circle cx="36" cy="12" r="6"/><circle cx="36" cy="36" r="6"/><path d="m19 20 12-6M19 28l12 6"/></svg><div><span class="r-kicker">GLOBAL THEME BRIDGE</span><h1>테마주 분석</h1><p>전체 테마를 탐색하고, 겹치는 종목과 미국 마감 흐름을 확인합니다.</p></div></div><div class="r-header-tools"><button id="themeModeToggle" class="r-icon-button">라이트 모드</button><button id="themeRefresh" class="r-button r-button-primary" disabled>선택 테마 시세 갱신</button><button id="themeStop" class="r-button" hidden>중지</button></div></header>
+  <header class="r-header"><div class="r-brand"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="12" cy="24" r="8"/><circle cx="36" cy="12" r="6"/><circle cx="36" cy="36" r="6"/><path d="m19 20 12-6M19 28l12 6"/></svg><div><span class="r-kicker">GLOBAL THEME BRIDGE</span><h1>테마주 분석</h1><p>전체 테마를 탐색하고, 겹치는 종목과 미국 마감 흐름을 확인합니다.</p></div></div><div class="r-header-tools"><button id="themeModeToggle" class="r-icon-button">라이트 모드</button><button id="themeReload" class="r-button">최신 자료 확인</button><button id="themeRefresh" class="r-button r-button-primary" title="테마를 선택하면 해당 종목의 시세를 갱신합니다." disabled>선택 테마 시세 갱신</button><button id="themeStop" class="r-button" hidden>중지</button></div></header>
   <div class="r-content t-content">
     <div class="t-intro"><div><span class="t-eyebrow">전체 테마 사전 · 종목 중복 지도</span><h2>한국·미국 테마주,<br>전체 구성 한눈에.</h2><p>테마·섹터·산업의 모든 종목과 미국 마감 흐름을 확인합니다.</p></div><div class="t-session"><span>미국 정규장 마감 기준</span><strong id="themeUsDate">확인 중</strong><small id="themeSessionNote">장중·시간외 가격과 완료 종가를 구분합니다.</small></div></div>
+    <div class="t-sync"><div><span>전체 시세 자료 갱신 · 한국시간</span><strong id="themeUpdatedAt">확인 중</strong><small id="themeLastChecked" role="status" aria-live="polite"></small></div><p>미국 장 마감 후 전체 종가를 자동 수집합니다. 휴장일에는 마지막 거래일을 유지합니다.<br>이 화면은 5분마다 새 자료를 확인하며, 새 자료가 있으면 자동으로 반영합니다.</p></div>
     <div id="themeMessage" class="r-notice" role="status" aria-live="polite">전체 테마와 시세 자료를 불러옵니다.</div>
     <div id="themeProgress" class="r-progress" hidden><div><b id="themeProgressText">시세 확인 준비</b><span id="themeProgressPct">0%</span></div><progress id="themeProgressBar" max="100" value="0" aria-label="테마 시세 확인 진행률"></progress></div>
     <div id="themeStats" class="t-stats"></div>
@@ -119,7 +121,8 @@ function render() {
   const view = currentView(), summary = state.catalog.sourceSummary;
   if (state.mode === "bridge") { const found = foundThemes(); if (!found.some(t => t.id === state.selected)) { state.selected = found[0]?.id; state.memberPages = { US: 1, KR: 1 }; } }
   $("themeUsDate").textContent = date(view.sessions.US.date);
-  $("themeSessionNote").textContent = `뉴욕 완료 거래일 · ${view.sessions.US.stale ? "이전 자료, 최신 확인 필요" : "정규장 종가"}\n한국 최근 마감 ${date(view.sessions.KR.date)}`;
+  const koreanCloseDate = view.sessions.US.date ? new Date(Date.parse(view.sessions.US.date + "T00:00:00Z") + 86400000).toISOString().slice(0, 10) : null;
+  $("themeSessionNote").textContent = `미국 현지 거래일 · 한국시간 ${date(koreanCloseDate)} 새벽 마감분\n한국 최근 마감 ${date(view.sessions.KR.date)}${view.sessions.US.stale ? "\n이전 자료 · 최신 확인 필요" : ""}`;
   const confirmed = Object.values(state.records).filter(r => r.market === "US" && r.history?.some(bar => bar.date === view.sessions.US.date)).length;
   $("themeStats").innerHTML = [["한국 전체 분류", `${summary?.KR ?? 0}개`, "테마별 구성 전체"], ["미국 전체 분류", `${summary?.US ?? 0}개`, "테마 · 산업 · 섹터 구분"], ["중복 제외 원문 종목", `${(summary?.stocks ?? 0).toLocaleString("ko-KR")}종목`, `${(summary?.memberships ?? 0).toLocaleString("ko-KR")}건의 테마 소속 관계`], ["미국 종가 확인", `${confirmed.toLocaleString("ko-KR")}종목`, `${view.themes.filter(t => t.source?.market === "US" && t.US.reliable && t.US.mean > 0).length}개 분류 평균 상승`]].map(([label, value, detail]) => `<div><span>${label}</span><b>${value}</b><small>${detail}</small></div>`).join("");
   root.querySelectorAll("[data-theme-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.themeView === state.mode)));
@@ -130,23 +133,49 @@ function render() {
   $("themeResearch").innerHTML = (state.catalog.research?.items || []).map(item => `<article><span>${escape(item.publisher)}${item.publishedAt ? ` · ${date(item.publishedAt)}` : ""}</span><h3><a href="${escape(item.url)}" target="_blank" rel="noopener noreferrer">${escape(item.title)} ↗</a></h3><p>${escape(item.summary)}</p><div>${item.themeIds.map(id => state.catalog.themes.find(t => t.id === id)).filter(Boolean).map(themeButton).join("")}</div></article>`).join("");
   $("themeSources").textContent = `전체 목록 수집 ${date(summary?.checkedAt)} · ${state.catalog.methodology} 가격 자료 수집 ${state.generatedAt ? new Date(state.generatedAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" }) + " KST" : "미확인"}. 원문 제목과 실제 표의 종목 수가 다르면 차이를 상세에 표시합니다.`;
   $("themeRefresh").disabled = state.running || state.mode === "overlap" || !state.selected;
+  renderSync();
 }
-async function load() {
+function renderSync() {
+  $("themeUpdatedAt").textContent = updatedTime(state.generatedAt);
+  $("themeLastChecked").textContent = state.checkError ? "최신 자료 확인 지연 · 기존 자료와 기준일 유지" : state.lastCheckedAt ? `이 화면의 최근 확인: ${updatedTime(new Date(state.lastCheckedAt).toISOString())}` : "";
+  $("themeLastChecked").classList.toggle("t-sync-error", state.checkError);
+}
+const updateReload = () => { $("themeReload").disabled = Boolean(loading || checking || state.running); };
+async function load({ refreshSelected = true } = {}) {
   if (loading) return loading;
+  $("themeReload").disabled = true;
   loading = (async () => {
     try {
       try { const saved = JSON.parse(localStorage.getItem("ff_theme_quotes_v2") || "null"); if (saved?.records) state.records = mergeThemeRecords(state.records, Object.values(saved.records)); } catch { /* Ignore broken cache. */ }
       const data = await api("/api/themes"); state.catalog = data.catalog; state.memberships = themeMembershipIndex(state.catalog);
       state.records = mergeThemeRecords(state.records, Object.values(data.snapshot.records)); state.generatedAt = data.snapshot.generatedAt; state.view = null;
+      const selectedSector = $("themeSector").value;
       $("themeSector").innerHTML = '<option value="">전체 분야</option>' + [...new Set(state.catalog.themes.map(t => t.sector))].sort((a, b) => a.localeCompare(b, "ko")).map(s => `<option>${escape(s)}</option>`).join("");
-      state.loaded = true; render();
+      $("themeSector").value = [...$("themeSector").options].some(o => o.value === selectedSector) ? selectedSector : "";
+      state.loaded = true; state.lastCheckedAt = Date.now(); state.checkError = false; render();
       const usCount = [...state.memberships.values()].filter(e => e.stock.market === "US").length;
       message(`미국 ${state.catalog.sourceSummary?.US ?? 0}개 분류 · ${usCount.toLocaleString("ko-KR")}종목, 한국 ${state.catalog.sourceSummary?.KR ?? 0}개 테마의 전체 구성을 준비했습니다. 네이버 연결 미지원 ${state.catalog.sourceSummary?.unavailable ?? 0}종목 · 시세 연결 보류 ${data.snapshot.failures?.length ?? 0}종목도 목록에 보존했습니다.`);
       const selected = currentView().themes.find(t => t.id === state.selected), stocks = selected ? [...selected.us, ...selected.kr] : [];
-      if (stocks.some(s => s.resolution !== "unavailable" && (!state.records[stockKey(s)] || Date.now() - Date.parse(state.records[stockKey(s)].fetchedAt) > 7200000)) && Date.now() - state.refreshAt > 300000) await refresh(true);
-    } catch (error) { message(`${error.message} · 기존 확인 자료는 유지합니다.`, true); }
+      if (refreshSelected && stocks.some(s => s.resolution !== "unavailable" && (!state.records[stockKey(s)] || Date.now() - Date.parse(state.records[stockKey(s)].fetchedAt) > 7200000)) && Date.now() - state.refreshAt > 300000) await refresh(true);
+    } catch (error) { state.checkError = true; renderSync(); message(`${error.message} · 기존 확인 자료는 유지합니다.`, true); }
   })();
-  try { await loading; } finally { loading = null; }
+  try { await loading; } finally { loading = null; updateReload(); }
+}
+async function checkForUpdates({ manual = false } = {}) {
+  if (!state.loaded) return load();
+  if (loading || checking || state.running) return;
+  $("themeReload").disabled = true;
+  checking = (async () => {
+    try {
+      const status = await api("/api/themes/status");
+      if (Date.parse(status.generatedAt) > Date.parse(state.generatedAt) || status.catalogUpdatedAt !== state.catalog.updatedAt) await load({ refreshSelected: false });
+      else {
+        state.lastCheckedAt = Date.now(); state.checkError = false; renderSync();
+        if (manual) message(`현재 배포된 최신 전체 자료입니다. 전체 시세 자료 갱신: ${updatedTime(state.generatedAt)}. 위 미국 날짜는 현지 거래일입니다.`);
+      }
+    } catch (error) { state.checkError = true; renderSync(); if (manual || error.status === 401) message(`${error.message} · 기존 확인 자료와 날짜를 유지합니다.`, true); }
+  })();
+  try { await checking; } finally { checking = null; updateReload(); }
 }
 async function refresh(staleOnly = false) {
   if (state.running || !state.catalog || state.mode === "overlap") return;
@@ -155,6 +184,7 @@ async function refresh(staleOnly = false) {
   const stocks = [...new Map(countries.flatMap(m => selected[m.toLowerCase()]).filter(s => naverStockUrl(s) && (!staleOnly || !state.records[stockKey(s)] || Date.now() - Date.parse(state.records[stockKey(s)].fetchedAt) > 7200000)).map(s => [stockKey(s), s])).values()];
   if (!stocks.length) return;
   state.running = true; state.stopped = false; state.refreshAt = Date.now();
+  updateReload();
   $("themeRefresh").disabled = true; $("themeStop").hidden = false; $("themeStop").disabled = false; $("themeProgress").hidden = false;
   let next = 0, done = 0, failures = 0, fatal = null;
   const update = () => { const progress = Math.floor(done / stocks.length * 100); $("themeProgressBar").value = progress; $("themeProgressPct").textContent = `${progress}%`; $("themeProgressText").textContent = `${state.stopped ? "중지" : done === stocks.length ? "종가 확인 완료" : "선택 테마 시세 확인"} · ${done}/${stocks.length}종목 · 연결 보류 ${failures}`; };
@@ -166,7 +196,7 @@ async function refresh(staleOnly = false) {
     if (fatal) throw fatal;
     message(`${state.stopped ? "시세 확인 중지" : "종가 확인 완료"} · ${done}/${stocks.length}종목 · 연결 보류 ${failures}개. 실패한 종목은 이전 확인 자료와 날짜를 유지합니다.`);
   } catch (error) { message(`${error.message} · 기존 확인 자료를 유지합니다.`, true); }
-  finally { state.running = false; update(); $("themeStop").hidden = true; render(); persist(); }
+  finally { state.running = false; update(); $("themeStop").hidden = true; render(); updateReload(); persist(); }
 }
 function selectTheme(id) {
   const selected = state.catalog?.themes.find(t => t.id === id); if (!selected) return;
@@ -184,6 +214,7 @@ root.addEventListener("input", event => { if (event.target.id === "themeMemberSe
 $("themeSearch").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { state.page = 1; render(); }, 120); });
 for (const id of ["themeSector", "themeSort", "themeKind", "themeOverlapMarket", "themeIncludeBroad"]) $(id).addEventListener("change", () => { state.page = 1; render(); });
 $("themeRefresh").addEventListener("click", () => state.loaded ? refresh() : load());
+$("themeReload").addEventListener("click", () => checkForUpdates({ manual: true }));
 $("themeStop").addEventListener("click", () => { state.stopped = true; $("themeStop").disabled = true; message("진행 중인 요청을 마치면 중지하고 확인 자료를 보존합니다."); });
 $("themeModeToggle").addEventListener("click", () => { const light = $("themeApp").dataset.theme === "dark"; $("themeApp").dataset.theme = light ? "light" : "dark"; $("themeModeToggle").textContent = light ? "다크 모드" : "라이트 모드"; });
 function downloadCsv(csv, filename) {
@@ -201,6 +232,11 @@ $("themeExport").addEventListener("click", () => {
   else csv = themesCsv(foundThemes());
   downloadCsv(csv, stockDirectory() ? "theme-all-stocks.csv" : state.mode === "overlap" ? "theme-overlaps.csv" : "theme-directory.csv");
 });
-window.addEventListener("ff:themes-open", () => { if (!state.loaded || Date.now() - state.refreshAt > 300000) load(); });
+const isOpen = () => document.getElementById("themesTab").getAttribute("aria-selected") === "true";
+const checkIfDue = () => { if (isOpen() && document.visibilityState === "visible" && (!state.loaded || Date.now() - state.lastCheckedAt >= 300000)) checkForUpdates(); };
+window.addEventListener("ff:themes-open", checkIfDue);
+setInterval(checkIfDue, 300000);
+window.addEventListener("focus", checkIfDue);
+document.addEventListener("visibilitychange", checkIfDue);
 window.addEventListener("ff:access-changed", () => { if (state.catalog || document.getElementById("themesTab").getAttribute("aria-selected") === "true") load(); });
 if (document.getElementById("themesTab").getAttribute("aria-selected") === "true") load();

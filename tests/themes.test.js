@@ -168,6 +168,12 @@ test("theme APIs retain the existing access check, validate limits and serve ini
   assert.equal((await worker.fetch(request(), { APP_ACCESS_KEY: "fixture-private" })).status, 401);
   assert.equal((await worker.fetch(new Request("https://test.invalid/api/themes", { headers: { "x-app-key": "fixture-private" } }), { APP_ACCESS_KEY: "fixture-private" })).status, 200);
   const index = await (await handleThemes(request())).json(); assert.equal(index.catalog.themes.length, judal.themes.length + 45);
+  const statusResponse = await handleThemes(request("/api/themes/status")), statusText = await statusResponse.text(), status = JSON.parse(statusText);
+  assert.equal(status.generatedAt, snapshot.generatedAt); assert.equal(status.catalogUpdatedAt, THEME_CATALOG.updatedAt);
+  assert.equal(status.available, snapshot.available); assert.equal(status.failures, snapshot.failures.length);
+  assert.ok(statusText.length < 1000); assert.equal(status.records, undefined); assert.equal(statusResponse.headers.get("cache-control"), "no-store");
+  assert.equal((await worker.fetch(request("/api/themes/status"), { APP_ACCESS_KEY: "fixture-private" })).status, 401);
+  assert.equal((await handleThemes(request("/api/themes/status", {}))).status, 405);
   for (const body of [{ codes: [] }, { codes: ["https://example.com"] }, { codes: Array(9).fill("US:NVDA.O") }]) assert.equal((await handleThemes(request("/api/themes/quotes", body))).status, 400);
   assert.equal((await handleThemes(request("/api/themes/quotes"))).status, 405);
   assert.equal((await handleThemes(request("/api/themes/missing"))).status, 404);

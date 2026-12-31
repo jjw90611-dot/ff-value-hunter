@@ -7,6 +7,12 @@
 .t-session { border-left: 2px solid var(--r-accent); padding: 10px 0 10px 22px; min-width: 230px; }
 .t-session > span, .t-session small { display: block; color: var(--r-muted); font-size: 12px; white-space: pre-line; }
 .t-session strong { display: block; color: var(--r-text); font-size: 28px; font-variant-numeric: tabular-nums; letter-spacing: -.045em; margin: 6px 0; }
+.t-sync { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 18px 20px; margin-bottom: 18px; border: 1px solid var(--r-line); border-radius: 12px; background: var(--r-panel); }
+.t-sync > div { min-width: 0; }
+.t-sync span, .t-sync small { display: block; color: var(--r-muted); font-size: 11px; line-height: 1.8; }
+.t-sync strong { display: block; color: var(--r-accent); font-size: 17px; margin: 3px 0; overflow-wrap: anywhere; }
+.t-sync p { color: var(--r-muted); font-size: 12px; line-height: 1.8; margin: 0; }
+.t-sync small.t-sync-error { color: var(--r-red); }
 .t-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--r-line); background: var(--r-panel); border-radius: 14px; margin: 22px 0; }
 .t-stats > div { padding: 20px; min-width: 0; }
 .t-stats > div + div { border-left: 1px solid var(--r-line); }

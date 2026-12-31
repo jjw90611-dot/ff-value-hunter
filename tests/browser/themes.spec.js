@@ -10,6 +10,7 @@ async function setup(page, { auth = false, failures = false } = {}) {
   await page.route("**/api/themes**", async route => {
     const request = route.request(); calls.push({ url: request.url(), body: request.method() === "POST" ? request.postDataJSON() : null });
     if (auth && request.headers()["x-app-key"] !== "theme-access-fixture") return route.fulfill({ status: 401, json: { ok: false, error: "개인 접속키가 없거나 올바르지 않습니다." } });
+    if (new URL(request.url()).pathname === "/api/themes/status") return route.fulfill({ json: { ok: true, generatedAt: fixture.snapshot.generatedAt, catalogUpdatedAt: fixture.catalog.updatedAt } });
     if (request.method() === "GET") return route.fulfill({ json: fixture });
     const codes = request.postDataJSON().codes;
     return route.fulfill({ json: { ok: true, records: failures ? [] : codes.map(k => fixture.snapshot.records[k]).filter(Boolean), failures: failures ? codes.map(code => ({ code, message: "제공처 연결 보류" })) : [] } });
@@ -26,6 +27,8 @@ test("the real Worker serves every source classification with saved closes and n
   await expect(page.locator("#themeDirectory .t-theme-card")).toHaveCount(24);
   await expect(page.locator("#themeStats")).toContainText(`${THEME_CATALOG.sourceSummary.stocks.toLocaleString("ko-KR")}종목`);
   await expect(page.locator("#themeUsDate")).toHaveText(themeCloses.records["US:NVDA.O"].history[0].date.replaceAll("-", "."));
+  const syncResponse = await page.request.get("/api/themes/status"), syncBody = await syncResponse.text();
+  expect(syncResponse.status()).toBe(200); expect(JSON.parse(syncBody).generatedAt).toBe(themeCloses.generatedAt); expect(syncBody.length).toBeLessThan(1000);
   await page.locator('[data-theme-view="KR"]').click();
   await expect(page.locator("#themeDirectoryMeta")).toContainText(`${THEME_CATALOG.sourceSummary.KR}/${THEME_CATALOG.sourceSummary.KR}`);
   await page.locator("#themeSearch").fill("2차전지");
@@ -160,4 +163,45 @@ test("mobile full catalog, overlaps and source tables remain within the page", a
   await page.locator("#themeDirectory details summary").click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
   await page.screenshot({ path: "test-results/theme-overlap-mobile.png", fullPage: false }); expect(state.errors).toEqual([]);
+});
+
+test("an open theme tab checks for new snapshots, displays the real collection date and preserves filters and prices on failures", async ({ page }) => {
+  const now = themeNow + 86400000, initial = themeFixture(), next = structuredClone(initial), errors = [];
+  page.on("pageerror", error => errors.push(error.message)); await page.clock.install({ time: now });
+  for (const payload of [initial, next]) for (const record of Object.values(payload.snapshot.records)) record.fetchedAt = new Date(now).toISOString();
+  initial.snapshot.generatedAt = new Date(now).toISOString(); next.snapshot.generatedAt = new Date(now + 300000).toISOString();
+  for (const record of Object.values(next.snapshot.records).filter(r => r.market === "US")) { record.history.unshift({ date: "2026-12-30", close: 110, changePct: 10 }); record.fetchedAt = next.snapshot.generatedAt; }
+  let active = initial, indexes = 0, checks = 0, quotes = 0, fail = false;
+  await page.route("**/api/themes**", async route => {
+    const request = route.request();
+    if (request.method() === "POST") { quotes++; return route.fulfill({ json: { ok: true, records: [], failures: [] } }); }
+    if (new URL(request.url()).pathname === "/api/themes/status") {
+      checks++;
+      return route.fulfill(fail ? { status: 503, json: { ok: false, error: "자료 확인 지연" } } : { json: { ok: true, generatedAt: active.snapshot.generatedAt, catalogUpdatedAt: active.catalog.updatedAt } });
+    }
+    indexes++; return route.fulfill({ json: active });
+  });
+  await page.goto("/#themes"); await expect(page.locator("#themeUsDate")).toHaveText("2026.12.29");
+  await expect(page.locator("#themeUpdatedAt")).toContainText("2026. 12. 31.");
+  await expect(page.locator("#themeRefresh")).toBeDisabled(); await expect(page.locator("#themeReload")).toBeEnabled();
+  await page.locator('#themeSectorShortcuts [data-theme-select="judal-us-20831"]').click();
+  await page.locator("#themeSector").selectOption("전력 · 에너지"); await page.locator("#themeSearch").fill("에너지");
+  await page.locator('#themeDetail nav').first().getByRole("button", { name: "다음", exact: true }).click();
+  active = next; await page.clock.fastForward(300001);
+  await expect(page.locator("#themeUsDate")).toHaveText("2026.12.30");
+  await expect(page.locator("#themeSessionNote")).toContainText("한국시간 2026.12.31 새벽 마감분");
+  await expect(page.locator("#themeUpdatedAt")).toContainText("11:05");
+  await expect(page.locator("#themeSector")).toHaveValue("전력 · 에너지"); await expect(page.locator("#themeSearch")).toHaveValue("에너지");
+  await expect(page.locator("#themeDetail h2")).toHaveText("에너지"); await expect(page.locator("#themeDetail nav").first()).toContainText("2 /");
+  expect(indexes).toBe(2); expect(checks).toBe(1); expect(quotes).toBe(0);
+  await page.clock.fastForward(300001); await expect.poll(() => checks).toBe(2); expect(indexes).toBe(2);
+  const collectionDate = await page.locator("#themeUpdatedAt").textContent();
+  await page.locator("#themeReload").click(); await expect(page.locator("#themeMessage")).toContainText("현재 배포된 최신 전체 자료");
+  fail = true; await page.locator("#themeReload").click(); await expect(page.locator("#themeLastChecked")).toContainText("기존 자료와 기준일 유지");
+  await expect(page.locator("#themeUpdatedAt")).toHaveText(collectionDate); await expect(page.locator("#themeUsDate")).toHaveText("2026.12.30");
+  const priorChecks = checks; fail = false;
+  await page.locator("#chartsTab").click(); await page.clock.fastForward(300001); expect(checks).toBe(priorChecks);
+  await page.locator("#themesTab").click(); await expect.poll(() => checks).toBe(priorChecks + 1);
+  await expect(page.locator("#themeLastChecked")).toContainText("이 화면의 최근 확인"); expect(indexes).toBe(2); expect(errors).toEqual([]);
+  await page.locator(".t-sync").screenshot({ path: "test-results/theme-auto-update-status.png" });
 });

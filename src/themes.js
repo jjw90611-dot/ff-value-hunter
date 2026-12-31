@@ -29,6 +29,11 @@ async function cachedQuote(stock, services) {
 export async function handleThemes(request, services = {}) {
   const path = new URL(request.url).pathname;
   try {
+    if (path === "/api/themes/status") {
+      if (request.method !== "GET") fail("GET 요청만 지원합니다.", 405);
+      const saved = services.snapshot || snapshot;
+      return json({ ok: true, generatedAt: saved.generatedAt, catalogUpdatedAt: THEME_CATALOG.updatedAt, available: saved.available, failures: saved.failures?.length || 0, checkedAt: new Date().toISOString() });
+    }
     if (path === "/api/themes") {
       if (request.method !== "GET") fail("GET 요청만 지원합니다.", 405);
       const saved = services.snapshot || snapshot;
