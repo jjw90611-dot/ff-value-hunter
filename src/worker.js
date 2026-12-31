@@ -11,6 +11,9 @@ import { fetchResearchProfile } from "./company-research.js";
 import { handleThemes } from "./themes.js";
 import { handleCharts } from "./charts.js";
 import { handleMarketIndicators } from "./market-indicators.js";
+import { authorize, handleAdminAuth, limitEdge } from "./security.js";
+import { readJsonBody, secureResponse, securityEvent } from "./security-http.js";
+export { SecurityGate } from "./security-store.js";
 
 const KIS_BASE = "https://openapi.koreainvestment.com:9443";
 const DART_BASE = "https://opendart.fss.or.kr/api";
@@ -38,9 +41,11 @@ const kisTokenPromises = new Map();
 const kisTokenFailures = new Map();
 const kisSchedule = createKisScheduler({ interval: 200, concurrency: 4 });
 
-export default {
+const application = {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const source = (label, fn) => safeSource(label, fn, env);
+    const safeMessage = error => safeErrorMessage(error, env);
 
     if (!url.pathname.startsWith("/api/")) {
       return env.ASSETS.fetch(request);
@@ -52,11 +57,17 @@ export default {
           ok: true,
           app: "FF Value Hunter",
           version: APP_VERSION,
-          authRequired: hasBinding(env, "APP_ACCESS_KEY"),
+          authRequired: true,
+          authConfigured: hasBinding(env, "APP_ACCESS_KEY"),
         });
       }
 
-      assertAccess(request, env);
+      await limitEdge(request, env);
+      const authResponse = await handleAdminAuth(request, env);
+      if (authResponse) return authResponse;
+      request.adminCookieRenewal = await authorize(request, env);
+      const moduleRoute = /^\/api\/(?:radar|screener|themes|charts)(?:\/|$)/.test(url.pathname) || url.pathname === "/api/market-indicators";
+      if (!moduleRoute && url.pathname !== "/api/loopera-advice" && request.method !== "GET") return json({ ok: false, error: "GET 요청만 지원합니다." }, 405);
 
       if (url.pathname === "/api/market-indicators") return handleMarketIndicators(request);
 
@@ -116,7 +127,7 @@ export default {
             provider: "OpenDART",
             sample: slimDartCompany(data),
             rawStatus: data.status,
-            message: data.message || (data.status === "000" ? "인증 정상" : "DART 응답 확인 필요"),
+            message: sanitizeText(data.message, env) || (data.status === "000" ? "인증 정상" : "DART 응답 확인 필요"),
           });
         } catch (error) {
           return json({
@@ -124,7 +135,7 @@ export default {
             available: false,
             provider: "OpenDART",
             state: "dart-unavailable",
-            message: dartFriendlyError(error),
+            message: dartFriendlyError(error, env),
           });
         }
       }
@@ -138,7 +149,7 @@ export default {
           provider: "KIS",
           sample: slimCurrentPrice(data.output),
           rawStatus: data.rt_cd,
-          message: data.msg1,
+          message: sanitizeText(data.msg1, env),
         });
       }
 
@@ -160,7 +171,7 @@ export default {
               const data = await fn();
               services.push({ name, ok: true, rows: Array.isArray(data?.OutBlock_1) ? data.OutBlock_1.length : 0 });
             } catch (error) {
-              services.push({ name, ok: false, error: safeErrorMessage(error) });
+              services.push({ name, ok: false, error: safeMessage(error) });
             }
           }
           const okCount = services.filter((x) => x.ok).length;
@@ -177,7 +188,7 @@ export default {
               : `${okCount}/${services.length}개 KRX API가 정상입니다. 401이면 이용현황의 사용기간 시작일/승인상태를 확인하세요.`,
           });
         } catch (error) {
-          const msg = safeErrorMessage(error);
+          const msg = safeMessage(error);
           if (/401|Unauthorized API Call/i.test(msg)) {
             return json({
               ok: true,
@@ -213,7 +224,7 @@ export default {
           ["KOSDAQ 일반구분", "1001", "Q", "3", "KOSDAQ"],
         ]) {
           const [label, input, marketCode, belonging, marketName] = spec;
-          const res = await safeSource(label, () => kisIndexCategory(env, input, marketCode, belonging));
+          const res = await source(label, () => kisIndexCategory(env, input, marketCode, belonging));
           sources.push({ ...res, marketCode, marketName });
         }
 
@@ -254,7 +265,7 @@ export default {
 
         // 종목 마스터 한쪽이 일시적으로 막혀도 KRX 기본정보로 검색 Universe를 보완합니다.
         if (hasBinding(env, "KRX_AUTH_KEY")) {
-          const krxRes = await safeSource("KRX 종목기본정보", () => loadKrxMarketData(env));
+          const krxRes = await source("KRX 종목기본정보", () => loadKrxMarketData(env));
           if (krxRes.ok && krxRes.value?.byCode) {
             const byCode = krxRes.value.byCode;
             const merged = new Map((universe || []).map((item) => [item.code, item]));
@@ -303,7 +314,7 @@ export default {
 
         // 선택한 시장의 종목 마스터만 불러옵니다. KOSPI 분석 중 KOSDAQ 마스터 403 때문에
         // 전체가 실패하던 이전 문제를 제거했습니다.
-        const universeRes = await safeSource(`${market} 종목 마스터`, () => loadStockUniverse(market));
+        const universeRes = await source(`${market} 종목 마스터`, () => loadStockUniverse(market));
         const universe = universeRes.value || [];
         const resolved = resolveSectorMembers(universe, code, name, market);
         let members = resolved.members.map(decorateMasterStock);
@@ -314,7 +325,7 @@ export default {
         // KIS 거래량순위의 '기타: 업종코드' 기능으로 구성종목을 직접 조회합니다.
         let fallbackRes = { ok: true, label: "KIS 업종 구성종목", value: [], error: null };
         if (!resolved.members.length) {
-          fallbackRes = await safeSource("KIS 업종 구성종목", () => kisSectorMembersByVolume(env, code, market));
+          fallbackRes = await source("KIS 업종 구성종목", () => kisSectorMembersByVolume(env, code, market));
           if (fallbackRes.ok && Array.isArray(fallbackRes.value) && fallbackRes.value.length) {
             members = dedupeStocks(fallbackRes.value);
             mappingMode = "kisSectorRank";
@@ -323,7 +334,7 @@ export default {
 
         let krx = { available: false, date: null };
         if (hasBinding(env, "KRX_AUTH_KEY")) {
-          const krxRes = await safeSource("KRX 시장데이터", () => loadKrxMarketData(env));
+          const krxRes = await source("KRX 시장데이터", () => loadKrxMarketData(env));
           if (krxRes.ok && krxRes.value?.byCode) {
             const byCode = krxRes.value.byCode;
             members = members.map((item) => ({
@@ -380,10 +391,10 @@ export default {
         const items = [];
         for (const code of codes) {
           // v1.1: 매출 절대규모보다 분기/연간 성장의 일관성 + Value를 중시합니다.
-          const annualRes = await safeSource("연간 손익", () => kisIncomeStatement(env, code, "0"));
-          const quarterRes = await safeSource("분기 손익", () => kisIncomeStatement(env, code, "1"));
-          const ratioRes = await safeSource("재무비율", () => kisFinancialRatio(env, code, "0"));
-          const priceRes = await safeSource("현재 밸류에이션", () => kisCurrentPrice(env, code));
+          const annualRes = await source("연간 손익", () => kisIncomeStatement(env, code, "0"));
+          const quarterRes = await source("분기 손익", () => kisIncomeStatement(env, code, "1"));
+          const ratioRes = await source("재무비율", () => kisFinancialRatio(env, code, "0"));
+          const priceRes = await source("현재 밸류에이션", () => kisCurrentPrice(env, code));
           items.push(buildStockRankItem(
             code,
             annualRes.value?.output || [],
@@ -402,9 +413,9 @@ export default {
         const code = normalizeCode(url.searchParams.get("code") || "005930");
         const name = String(url.searchParams.get("name") || "").trim();
 
-        const investorRes = await safeSource("외국인·기관", () => kisInvestor(env, code));
-        const dailyRes = await safeSource("외국인 보유비율", () => kisDailyPrice30(env, code));
-        const chartRes = await safeSource("1년 가격·거래량", () => kisDailyChart(env, code, 270));
+        const investorRes = await source("외국인·기관", () => kisInvestor(env, code));
+        const dailyRes = await source("외국인 보유비율", () => kisDailyPrice30(env, code));
+        const chartRes = await source("1년 가격·거래량", () => kisDailyChart(env, code, 270));
 
         const technical = analyzeTechnical(chartRes.value || []);
         const supply = analyzeSupply(investorRes.value?.output || [], dailyRes.value?.output || []);
@@ -413,13 +424,13 @@ export default {
         let disclosureRisk = { available: false, penalty: 0, items: [], corpCode: null, message: "DART 미사용" };
         if (hasBinding(env, "DART_API_KEY")) {
           try { disclosureRisk = await dartDisclosureRisk(env, code); }
-          catch (error) { disclosureRisk = { available: false, penalty: 0, items: [], corpCode: null, message: safeErrorMessage(error) }; }
+          catch (error) { disclosureRisk = { available: false, penalty: 0, items: [], corpCode: null, message: safeMessage(error) }; }
         }
 
         let newsRisk = { available: false, penalty: 0, headlines: [], message: "뉴스 보조신호 미사용" };
         if (name) {
           try { newsRisk = await fetchNewsRisk(name); }
-          catch (error) { newsRisk = { available: false, penalty: 0, headlines: [], message: safeErrorMessage(error) }; }
+          catch (error) { newsRisk = { available: false, penalty: 0, headlines: [], message: safeMessage(error) }; }
         }
 
         const riskPenalty = Math.min(25, Number(disclosureRisk.penalty || 0) + Number(newsRisk.penalty || 0));
@@ -461,16 +472,14 @@ export default {
             .sort((a, b) => b.date.localeCompare(a.date));
           return json({ ok: true, code, latest: normalized[0] || null, rows: normalized.slice(0, 12) });
         } catch (error) {
-          return json({ ok: true, code, latest: null, rows: [], warning: safeErrorMessage(error) });
+          return json({ ok: true, code, latest: null, rows: [], warning: safeMessage(error) });
         }
       }
 
       if (url.pathname === "/api/loopera-advice") {
         if (request.method !== "POST") return json({ ok: false, error: "POST 요청만 지원합니다." }, 405);
         requireEnv(env, ["KIS_APP_KEY", "KIS_APP_SECRET"]);
-        let body;
-        try { body = await request.json(); }
-        catch { return json({ ok: false, error: "요청 JSON을 읽지 못했습니다." }, 400); }
+        const body = await readJsonBody(request, 32768);
 
         const candidate = body?.candidate && typeof body.candidate === "object" ? body.candidate : {};
         const member = body?.member && typeof body.member === "object" ? body.member : {};
@@ -482,7 +491,7 @@ export default {
         let accountingError = null;
         if (hasBinding(env, "DART_API_KEY")) {
           try { accounting = await dartResearchSnapshot(env, code); }
-          catch (error) { accountingError = safeErrorMessage(error); accounting = { available: false, message: accountingError }; }
+          catch (error) { accountingError = safeMessage(error); accounting = { available: false, message: accountingError }; }
         }
 
         const advice = buildLooperaAdvice({ code, candidate, member, sector, peerContext, accounting });
@@ -510,17 +519,17 @@ export default {
         const corp = (url.searchParams.get("corp") || "").trim();
 
         // KIS는 호출 제한이 있으므로 v0.4부터 병렬 호출을 금지하고 순차 호출합니다.
-        const stockInfoRes = await safeSource("기업명·업종", () => kisSearchStockInfo(env, code));
-        const priceRes = await safeSource("현재가", () => kisCurrentPrice(env, code));
+        const stockInfoRes = await source("기업명·업종", () => kisSearchStockInfo(env, code));
+        const priceRes = await source("현재가", () => kisCurrentPrice(env, code));
         if (!priceRes.ok) {
           throw new Error(`KIS 현재가 조회 실패: ${priceRes.error}`);
         }
-        const investorRes = await safeSource("외국인·기관 수급", () => kisInvestor(env, code));
-        const dailyRes = await safeSource("외국인 보유비율", () => kisDailyPrice30(env, code));
-        const annualRes = await safeSource("연간 손익계산서", () => kisIncomeStatement(env, code, "0"));
-        const quarterRes = await safeSource("분기 손익계산서", () => kisIncomeStatement(env, code, "1"));
-        const ratioRes = await safeSource("재무비율", () => kisFinancialRatio(env, code, "0"));
-        const chartRes = await safeSource("일봉 차트", () => kisDailyChart(env, code, 140));
+        const investorRes = await source("외국인·기관 수급", () => kisInvestor(env, code));
+        const dailyRes = await source("외국인 보유비율", () => kisDailyPrice30(env, code));
+        const annualRes = await source("연간 손익계산서", () => kisIncomeStatement(env, code, "0"));
+        const quarterRes = await source("분기 손익계산서", () => kisIncomeStatement(env, code, "1"));
+        const ratioRes = await source("재무비율", () => kisFinancialRatio(env, code, "0"));
+        const chartRes = await source("일봉 차트", () => kisDailyChart(env, code, 140));
 
         const calls = [stockInfoRes, priceRes, investorRes, dailyRes, annualRes, quarterRes, ratioRes, chartRes];
         const sourceErrors = calls
@@ -561,10 +570,10 @@ export default {
               dart = {
                 ok: company.status === "000",
                 company: slimDartCompany(company),
-                message: company.message || null,
+                message: sanitizeText(company.message, env) || null,
               };
             } catch (error) {
-              dart = { ok: false, error: dartFriendlyError(error) };
+              dart = { ok: false, error: dartFriendlyError(error, env) };
             }
           }
         }
@@ -595,16 +604,30 @@ export default {
 
       return json({ ok: false, error: "Not found" }, 404);
     } catch (error) {
-      return json({ ok: false, error: safeErrorMessage(error) }, error?.status || 500);
+      const status = error?.status || 500;
+      if (!error.securityLogged && (status >= 500 || [401, 429].includes(status))) securityEvent("request_denied", { status });
+      const response = json({ ok: false, error: safeMessage(error) }, status);
+      if (error.retryAfter) response.headers.set("retry-after", String(error.retryAfter));
+      return response;
     }
   },
 };
 
-async function safeSource(label, fn) {
+export default {
+  async fetch(request, env) {
+    let response;
+    try { response = await application.fetch(request, env); }
+    catch { securityEvent("unhandled_request_error", { status: 500 }); response = json({ ok: false, error: "요청 처리에 실패했습니다. 잠시 후 다시 시도해 주세요." }, 500); }
+    if (request.adminCookieRenewal) response.headers.append("set-cookie", request.adminCookieRenewal);
+    return secureResponse(response, request);
+  },
+};
+
+async function safeSource(label, fn, env) {
   try {
     return { ok: true, label, value: await fn(), error: null };
   } catch (error) {
-    return { ok: false, label, value: null, error: safeErrorMessage(error) };
+    return { ok: false, label, value: null, error: safeErrorMessage(error, env) };
   }
 }
 
@@ -616,17 +639,6 @@ function bindingValue(env, name) {
 
 function hasBinding(env, name) {
   return Boolean(bindingValue(env, name));
-}
-
-function assertAccess(request, env) {
-  const expected = bindingValue(env, "APP_ACCESS_KEY");
-  if (!expected) return;
-  const supplied = request.headers.get("x-app-key") || "";
-  if (supplied !== expected) {
-    const error = new Error("개인 접속키가 없거나 올바르지 않습니다.");
-    error.status = 401;
-    throw error;
-  }
 }
 
 function requireEnv(env, keys) {
@@ -3010,20 +3022,24 @@ function slimDartCompany(d = {}) {
   };
 }
 
-function sanitizeText(value) {
+function sanitizeText(value, env = {}) {
   let text = String(value ?? "");
+  for (const name of [...REQUIRED_BINDINGS, "OPENAI_API_KEY"]) {
+    const secret = typeof env[name] === "string" ? env[name].trim() : "";
+    if (secret.length >= 8) text = text.replaceAll(secret, "[REDACTED]");
+  }
   text = text.replace(/([?&](?:crtfc_key|appkey|appsecret|auth_key|key)=)[^&\s,]*/gi, "$1[REDACTED]");
   text = text.replace(/\b[a-f0-9]{40}\b/gi, "[REDACTED_KEY]");
   text = text.replace(/(Bearer\s+)[A-Za-z0-9._~+\/-]+/gi, "$1[REDACTED]");
   return text;
 }
 
-function safeErrorMessage(error) {
-  return sanitizeText(error?.message || String(error || "알 수 없는 오류"));
+function safeErrorMessage(error, env) {
+  return sanitizeText(error?.message || String(error || "알 수 없는 오류"), env);
 }
 
-function dartFriendlyError(error) {
-  const msg = safeErrorMessage(error);
+function dartFriendlyError(error, env) {
+  const msg = safeErrorMessage(error, env);
   if (/error1\.html|리디렉션|redirect/i.test(msg)) {
     return "OpenDART가 Cloudflare Worker 요청을 오류 페이지로 보내고 있습니다. 기업명·업종은 KIS로 정상 표시되며, DART 공시 기능만 보류됩니다. OpenDART 키의 허용환경/IP 상태도 확인해주세요.";
   }

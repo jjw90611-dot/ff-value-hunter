@@ -2,6 +2,7 @@ import { THEME_CATALOG, THEME_STOCKS } from "./theme-catalog.js";
 import snapshot from "./data/theme-closes.json" with { type: "json" };
 import { fetchThemeQuote } from "./theme-quotes.js";
 import { stockKey } from "../public/theme-engine.js";
+import { readJsonBody } from "./security-http.js";
 
 const allowed = new Map(THEME_STOCKS.map(stock => [stockKey(stock), stock]));
 const memory = new Map(), pending = new Map();
@@ -41,9 +42,7 @@ export async function handleThemes(request, services = {}) {
     }
     if (path !== "/api/themes/quotes") fail("테마 API 경로를 확인하세요.", 404);
     if (request.method !== "POST") fail("POST 요청만 지원합니다.", 405);
-    if (!request.headers.get("content-type")?.startsWith("application/json")) fail("JSON 요청이 필요합니다.", 415);
-    const raw = await request.text(); if (raw.length > 2048) fail("요청 본문이 너무 큽니다.", 413);
-    let input; try { input = JSON.parse(raw); } catch { fail("올바른 JSON 요청이 필요합니다."); }
+    const input = await readJsonBody(request, 2048);
     if (!Array.isArray(input?.codes) || input.codes.length < 1 || input.codes.length > 8 || input.codes.some(code => !allowed.has(code))) fail("등록된 종목 1~8개를 지정하세요.");
     const codes = [...new Set(input.codes)], records = [], failures = [];
     let next = 0;

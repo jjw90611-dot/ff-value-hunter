@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import worker from "../src/worker.js";
 import { handleRadar, validateReport } from "../src/radar.js";
 import { bars, investors } from "./fixtures.js";
+import { testSecurityBinding } from "./security-fixtures.js";
 
 function services() {
   const history = bars(140);
@@ -78,7 +79,7 @@ test("three experts reuse existing KIS credentials without an OpenAI key or paid
 test("expert readiness follows existing KIS connection while identifying the actual analysis mode", async () => {
   const kis = await (await handleRadar(req("/status"), env, services())).json();
   assert.equal(kis.analysisAvailable, true); assert.equal(kis.analysisMode, "kis-rules"); assert.equal(kis.ai, false);
-  const llm = await (await handleRadar(req("/status"), { ...env, APP_ACCESS_KEY: "test", OPENAI_API_KEY: "test", OPENAI_MODEL: "model" }, services())).json();
+  const llm = await (await handleRadar(req("/status"), { ...env, APP_ACCESS_KEY: "test", OPENAI_API_KEY: "test", OPENAI_MODEL: "model", AI_PAID_ENABLED: "true", APP_SECURITY: testSecurityBinding() }, services())).json();
   assert.equal(llm.analysisMode, "openai"); assert.equal(llm.ai, true);
   const missing = await (await handleRadar(req("/status"), { KIS_APP_KEY: " ", KIS_APP_SECRET: " " }, services())).json();
   assert.equal(missing.analysisAvailable, false);
@@ -135,7 +136,7 @@ test("detailed research is protected, retains independent sources, and refresh r
 
 test("structured Responses API call uses only server evidence, caches results, and never returns API credentials", async () => {
   const originalFetch = globalThis.fetch;
-  const configured = { ...env, KIS_APP_KEY: "isolated-test-ai", OPENAI_API_KEY: "test-ai-secret", OPENAI_MODEL: "fixture-model", APP_ACCESS_KEY: "fixture-access" };
+  const configured = { ...env, KIS_APP_KEY: "isolated-test-ai", OPENAI_API_KEY: "test-ai-secret", OPENAI_MODEL: "fixture-model", APP_ACCESS_KEY: "fixture-access", AI_PAID_ENABLED: "true", APP_SECURITY: testSecurityBinding() };
   let calls = 0;
   globalThis.fetch = async (url, options) => {
     calls++; assert.equal(url, "https://api.openai.com/v1/responses");
@@ -163,8 +164,18 @@ test("provider refusal and incomplete AI output are held instead of displayed as
       { status: "completed", output: [{ content: [{ type: "refusal", refusal: "fixture" }] }] },
     ].entries()) {
       globalThis.fetch = async () => Response.json(payload);
-      const configured = { ...env, KIS_APP_KEY: `refusal-test-${index}`, OPENAI_API_KEY: "fake-ai", OPENAI_MODEL: "fixture-model", APP_ACCESS_KEY: "test-access" };
+      const configured = { ...env, KIS_APP_KEY: `refusal-test-${index}`, OPENAI_API_KEY: "fake-ai", OPENAI_MODEL: "fixture-model", APP_ACCESS_KEY: "test-access", AI_PAID_ENABLED: "true", APP_SECURITY: testSecurityBinding() };
       assert.equal((await handleRadar(req("/ai", { code: "005930", role: "flow" }), configured, services())).status, 502);
     }
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test("configured AI credentials do not trigger paid calls without opt-in and quota exhaustion automatically keeps rule analysis usable", async t => {
+  let calls = 0; t.mock.method(globalThis, "fetch", async () => { calls++; throw new Error("No paid call expected"); });
+  const configured = { ...env, KIS_APP_KEY: "rules-budget-fallback-test", OPENAI_API_KEY: "fixture-ai", OPENAI_MODEL: "fixture-model", APP_ACCESS_KEY: "fallback-test-access", APP_SECURITY: testSecurityBinding() };
+  const defaultReport = await (await handleRadar(req("/ai", { code: "005930", role: "flow" }), configured, services())).json();
+  assert.equal(defaultReport.analysis.provider, "kis"); assert.equal(calls, 0);
+  const capped = await handleRadar(req("/ai", { code: "005930", role: "flow" }), { ...configured, AI_PAID_ENABLED: "true", AI_DAILY_LIMIT: "0" }, services());
+  assert.equal(capped.status, 200); const body = await capped.json();
+  assert.equal(body.analysis.provider, "kis"); assert.ok(body.analysis.missing.some(text => text.includes("유료 AI 사용 제한"))); assert.equal(calls, 0);
 });

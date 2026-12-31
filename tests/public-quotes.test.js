@@ -54,6 +54,13 @@ test("empty and failed quote stages cannot wipe successful prices ranges ratios 
   assert.equal(saved.price, 2100); assert.equal(saved.rangeSource, "KIS");
 });
 
+test("a quote completing after its parallel investor request cannot discard the flow timestamp", () => {
+  const earlier = new Date(+now - 1).toISOString();
+  const result = mergeMarketRecord({ price: 2000, quoteAt: now.toISOString() }, { foreign5: 500, foreignAt: earlier, foreignAsOf: "20261209", foreignSource: "KIS", foreignLoaded: true });
+  assert.equal(result.foreignAt, earlier); assert.equal(result.foreignAsOf, "20261209"); assert.equal(result.foreignLoaded, true);
+  assert.equal(result.foreign5, 500); assert.equal(result.price, 2000);
+});
+
 test("twenty-day flow retains its own date when the fallback source only supplies five recent sessions", () => {
   const previous = { ...quote(), foreign20: 500, foreignAsOf: "20261208", foreignAt: new Date(+now - 86400000).toISOString(), foreignSource: "KIS" };
   const result = mergeMarketRecord(previous, quote());

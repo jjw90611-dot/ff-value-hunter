@@ -12,6 +12,23 @@ import { chartShard } from "../public/chart-engine.js";
 import { MARKET_INDICATORS } from "../src/market-indicators-provider.js";
 import { indicatorSource, definitionForUrl } from "./market-indicators-fixtures.js";
 
+test("real SQLite Durable Object transactions enforce paid-call budgets across concurrent requests", async () => {
+  const { outputFiles } = await build({ stdin: { contents: 'export { SecurityGate } from "./src/security-store.js"; export default { fetch(request, env) { return env.GATE.get(env.GATE.idFromName("budget")).fetch(request); } };', resolveDir: process.cwd() }, bundle: true, write: false, format: "esm", platform: "browser", target: "es2022" });
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    name: "security-budget-runtime", modules: true, script: outputFiles[0].text, compatibilityDate: "2026-09-08", cf: false,
+    durableObjects: { GATE: { className: "SecurityGate", useSQLite: true } },
+  }));
+  const call = async (path, body) => (await mf.dispatchFetch(`https://test.invalid${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+  try {
+    const results = await Promise.all(Array.from({ length: 8 }, () => call("/ai/reserve", { dailyLimit: 2, monthlyLimit: 3 })));
+    assert.equal(results.filter(result => result.ok).length, 2);
+    assert.ok(results.filter(result => !result.ok).every(result => result.status === 429));
+    for (const result of results.filter(result => result.ok)) await call("/ai/finish", { lease: result.lease });
+    const exhausted = await call("/ai/reserve", { dailyLimit: 2, monthlyLimit: 3 });
+    assert.equal(exhausted.status, 429, "finishing a request must not refund an already reserved provider charge");
+  } finally { await mf.dispose(); }
+});
+
 test("Cloudflare market indicators fetch the complete board, share cached batches and keep private headers off public providers", async () => {
   const { outputFiles } = await build({ entryPoints: ["src/worker.js"], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022" });
   let calls = 0;

@@ -26,6 +26,7 @@ async function mockRadar(page, { slow = false, failures = false } = {}) {
 }
 
 test("original site is the default, tabs support keyboard and missing keys are explicit", async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem("ff_access_key", "browser-test-access-only"));
   const errors = []; page.on("pageerror", e => errors.push(e.message));
   await page.goto("/");
   await expect(page.locator("#valuePanel")).toBeVisible();

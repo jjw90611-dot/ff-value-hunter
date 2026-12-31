@@ -20,6 +20,7 @@ async function setup(page, { auth = false, failures = false } = {}) {
 }
 
 test("the real Worker serves every source classification with saved closes and no per-stock fanout", async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem("ff_access_key", "browser-test-access-only"));
   const errors = [], quoteCalls = [];
   page.on("pageerror", e => errors.push(e.message)); await page.clock.install({ time: Date.parse(themeCloses.generatedAt) + 1000 });
   await page.route("**/api/themes/quotes", async route => { quoteCalls.push(route.request().url()); await route.fulfill({ json: { ok: true, records: [], failures: [] } }); });
@@ -42,6 +43,7 @@ test("the real Worker serves every source classification with saved closes and n
 });
 
 test("the real US directory opens by default and exposes all energy members and every unique US stock", async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem("ff_access_key", "browser-test-access-only"));
   const errors = [], quoteCalls = [];
   page.on("pageerror", e => errors.push(e.message)); await page.clock.install({ time: Date.parse(themeCloses.generatedAt) + 1000 });
   await page.route("**/api/themes/quotes", async route => { quoteCalls.push(route.request().url()); await route.fulfill({ json: { ok: true, records: [], failures: [] } }); });

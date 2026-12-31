@@ -5,6 +5,7 @@ import { kisFailure, kisRows } from "./kis-errors.js";
 import { usableFinancials } from "./public-financials.js";
 import { needsFinancialRefresh } from "../public/financial-data.js";
 import { mergeMarketRecord, usableMarketQuote, validPrice, validRange } from "../public/market-data.js";
+import { readJsonBody } from "./security-http.js";
 
 const memory = new Map(), pending = new Map();
 const PREFIX = "https://ff-value-hunter-cache.local/full-market-v1/";
@@ -208,9 +209,7 @@ export async function handleScreener(request, env, services) {
     }
     if (path === "/quotes") {
       if (request.method !== "POST") fail("POST 요청만 지원합니다.", 405);
-      if (!request.headers.get("content-type")?.startsWith("application/json")) fail("JSON 요청이 필요합니다.", 415);
-      const text = await request.text(); if (text.length > 2048) fail("요청 본문이 너무 큽니다.", 413);
-      let input; try { input = JSON.parse(text); } catch { fail("올바른 JSON 요청이 필요합니다."); }
+      const input = await readJsonBody(request, 2048);
       if (!Array.isArray(input?.codes) || !input.codes.length || input.codes.length > 10) fail("시세 조회는 한 번에 1~10개 종목을 지정하세요.");
       if (!services.publicQuote) fail("공개 시세 연결을 사용할 수 없습니다.", 503);
       const codes = [...new Set(input.codes.map(services.normalizeCode))], records = [], failures = [];
@@ -232,10 +231,7 @@ export async function handleScreener(request, env, services) {
     }
     if (path === "/batch" || path === "/enrich") {
       if (request.method !== "POST") fail("POST 요청만 지원합니다.", 405);
-      if (!request.headers.get("content-type")?.startsWith("application/json")) fail("JSON 요청이 필요합니다.", 415);
-      const text = await request.text();
-      if (text.length > 4096) fail("요청 본문이 너무 큽니다.", 413);
-      let input; try { input = JSON.parse(text); } catch { fail("올바른 JSON 요청이 필요합니다."); }
+      const input = await readJsonBody(request, 4096);
       if (!input || !Array.isArray(input.codes) || !input.codes.length || input.codes.length > 2) fail("배치당 1~2개 종목을 지정하세요.");
       let filters; try { filters = validateScreen(input.filters); } catch (error) { fail(error.message); }
       const codes = [...new Set(input.codes.map(services.normalizeCode))];

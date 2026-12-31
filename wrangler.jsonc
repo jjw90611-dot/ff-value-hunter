@@ -4,6 +4,13 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-09-08",
   "keep_vars": true,
+  "durable_objects": {
+    "bindings": [{ "name": "APP_SECURITY", "class_name": "SecurityGate" }]
+  },
+  "migrations": [{ "tag": "security-v1", "new_sqlite_classes": ["SecurityGate"] }],
+  "ratelimits": [{ "name": "APP_EDGE_LIMIT", "namespace_id": "2026123101", "simple": { "limit": 1200, "period": 60 } }],
+  "observability": { "enabled": true, "redact_query_string": true, "head_sampling_rate": 1, "logs": { "enabled": true, "invocation_logs": false } },
+  "dev": { "ip": "127.0.0.1" },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",

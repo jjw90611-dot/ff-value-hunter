@@ -1,0 +1,35 @@
+name: Weekly public-data backup and recovery check
+on:
+  schedule:
+    - cron: '0 21 * * 0'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: backup-recovery
+  cancel-in-progress: false
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Archive tracked public code and market data
+        shell: bash
+        run: |
+          mkdir -p backup recovery
+          git archive --format=tar HEAD | gzip -n > backup/ff-value-hunter.tar.gz
+          (cd backup && sha256sum ff-value-hunter.tar.gz > SHA256SUMS)
+          git rev-parse HEAD > backup/COMMIT
+          (cd backup && sha256sum -c SHA256SUMS)
+          tar -xzf backup/ff-value-hunter.tar.gz -C recovery
+          node scripts/verify-recovery.mjs recovery
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: recovery-${{ github.run_id }}
+          path: backup/
+          retention-days: 28
+          if-no-files-found: error

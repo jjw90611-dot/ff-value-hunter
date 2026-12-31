@@ -23,6 +23,7 @@ async function setup(page, { auth = false, failRefresh = false } = {}) {
 }
 
 test("real Worker exposes the entire KOSPI and KOSDAQ scan and reads chart shards without upstream refreshes", async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem("ff_access_key", "browser-test-access-only"));
   const errors = [], refreshes = [];
   await page.clock.install({ time: Date.parse(snapshot.generatedAt) + 1000 }); page.on("pageerror", e => errors.push(e.message));
   await page.route("**/api/charts/refresh", async route => { refreshes.push(route.request().url()); await route.fulfill({ status: 502, json: { ok: false, error: "No outbound refresh expected" } }); });

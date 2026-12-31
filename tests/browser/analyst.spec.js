@@ -48,7 +48,7 @@ test("a 401 opens the shared access input and the same key enables the analyst",
   const state = await setup(page, { auth: true });
   await page.goto("/#analyst");
   await expect(page.locator(".access-drawer")).toHaveAttribute("open", "");
-  await expect(page.locator("#accessMsg")).toContainText("접속키를 확인하지 못했습니다");
+  await expect(page.locator("#accessMsg")).toContainText("관리자 로그인이 필요합니다");
   await page.locator("#accessKey").fill("test-access-only"); await page.locator("#saveAccess").click();
   await expect(page.locator("#analystMessage")).toBeHidden();
   await page.locator("#analystStepStock").click(); await page.locator("#analystCodes").fill("005930"); await page.locator("#analystRun").click();

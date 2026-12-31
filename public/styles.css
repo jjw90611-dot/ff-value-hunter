@@ -108,7 +108,10 @@ a { color: inherit; }
 .access-dot { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--blue-2); }
 .access-body { display: grid; grid-template-columns: 1fr minmax(320px, .8fr); gap: 14px 20px; align-items: center; padding: 14px 16px 16px; border-top: 1px solid var(--line); }
 .access-body p { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
-.access-row { display: flex; gap: 8px; }
+.access-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.access-row input { flex: 1 1 160px; min-width: 0; }
+.access-row button { flex-shrink: 0; }
+.access-row [hidden] { display: none !important; }
 .small { font-size: 11px; }
 .muted { color: var(--muted); }
 

@@ -5,12 +5,15 @@ KIS_APP_SECRET=
 KRX_AUTH_KEY=
 ECOS_API_KEY=
 
-# Strongly recommended for a personal/private analyzer.
-# If set, the browser must send the same value in x-app-key.
+# Required. Unset or blank values keep protected APIs closed.
+# Sign in once with this key; the browser uses a private 30-day admin cookie.
 APP_ACCESS_KEY=
 
 # Optional generative AI enhancement. The three expert views work with existing KIS keys.
-# If all OpenAI fields and APP_ACCESS_KEY are already configured, reuse that model.
+# Paid calls require explicit enablement and the durable security binding.
 # Use a Responses API model supporting Structured Outputs available to your account.
 OPENAI_API_KEY=
 OPENAI_MODEL=
+AI_PAID_ENABLED=false
+AI_DAILY_LIMIT=30
+AI_MONTHLY_LIMIT=300

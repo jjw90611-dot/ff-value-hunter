@@ -4,6 +4,12 @@ dist/
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
 .DS_Store
 test-results/
 playwright-report/

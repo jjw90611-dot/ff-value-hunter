@@ -88,7 +88,8 @@ test("actual Worker recovers both real market directories when KRX is unauthoriz
     return String(url).includes(".mst.zip") ? new Response("Forbidden", { status: 403 })
       : Response.json({ error: "Unauthorized API Call" }, { status: 401 });
   });
-  const response = await worker.fetch(request("/universe"), { ...env("blocked-egress"), KRX_AUTH_KEY: "fake-rejected-key" });
+  const authenticated = new Request(request("/universe"), { headers: { "x-app-key": "blocked-egress-access" } });
+  const response = await worker.fetch(authenticated, { ...env("blocked-egress"), APP_ACCESS_KEY: "blocked-egress-access", KRX_AUTH_KEY: "fake-rejected-key" });
   assert.equal(response.status, 200);
   const result = await response.json();
   assert.equal(result.complete, true); assert.ok(result.counts.KOSPI > 500); assert.ok(result.counts.KOSDAQ > 1000);

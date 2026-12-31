@@ -2,16 +2,13 @@ import directory from "./data/chart-universe.json" with { type: "json" };
 import snapshot from "./data/chart-summary.json" with { type: "json" };
 import { chartCode, chartShard, analyzeChart, mergeChartRecord } from "../public/chart-engine.js";
 import { fetchChartRecord, parseGrossFlows } from "./chart-provider.js";
+import { readJsonBody } from "./security-http.js";
 
 const stocks = new Map(directory.stocks.map(s => [s.code, s])), live = new Map(), pending = new Map(), shards = new Map();
 const json = (value, status = 200) => Response.json(value, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
 async function inputCode(request) {
-  if (!request.headers.get("content-type")?.startsWith("application/json")) fail("JSON 요청이 필요합니다.", 415);
-  const reader = request.body?.getReader(); if (!reader) fail("요청 본문이 필요합니다.");
-  const decoder = new TextDecoder(); let raw = "", bytes = 0;
-  while (true) { const part = await reader.read(); if (part.done) break; bytes += part.value.byteLength; if (bytes > 1024) { await reader.cancel(); fail("요청이 너무 큽니다.", 413); } raw += decoder.decode(part.value, { stream: true }); }
-  try { return JSON.parse(raw + decoder.decode()).code; } catch { fail("올바른 JSON 요청이 필요합니다."); }
+  return (await readJsonBody(request, 1024)).code;
 }
 async function savedRecord(code, request, env, services) {
   if (services.record) return services.record(code);

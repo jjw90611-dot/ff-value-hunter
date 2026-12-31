@@ -1,3 +1,5 @@
+import { initAdminSession } from "./admin-session.js";
+
 const $ = (id) => document.getElementById(id);
 const accessKey = $("accessKey");
 const accessMsg = $("accessMsg");
@@ -34,27 +36,18 @@ let resizeTimer = null;
 let analyzeProgressTimer = null;
 const stockSearchState = { items: [], activeIndex: -1, timer: null, lastQuery: "" };
 
-accessKey.value = sessionStorage.getItem("ff_access_key") || "";
-
-$("saveAccess").addEventListener("click", () => {
-  const value = accessKey.value.trim();
-  if (value) sessionStorage.setItem("ff_access_key", value);
-  else sessionStorage.removeItem("ff_access_key");
-  accessMsg.textContent = value
-    ? "접속키를 현재 브라우저 세션에 적용했습니다. 산업 목록을 불러옵니다."
-    : "접속키를 비웠습니다.";
-  if (value && sectorState.sectors.length === 0 && !document.getElementById("valuePanel")?.hidden) setTimeout(() => loadSectorList(), 120);
+initAdminSession({ input: accessKey, message: accessMsg, save: $("saveAccess"), logout: $("logoutAccess"), onChange() {
+  if (sectorState.sectors.length === 0 && !document.getElementById("valuePanel")?.hidden) setTimeout(() => loadSectorList(), 120);
   window.dispatchEvent(new Event("ff:access-changed"));
-});
+} });
 
-accessKey.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") $("saveAccess").click();
-});
-
+let lastAccessNotice = 0;
 window.addEventListener("ff:access-required", () => {
+  if (Date.now() - lastAccessNotice < 2500) return;
+  lastAccessNotice = Date.now();
   const drawer = document.querySelector(".access-drawer");
   if (drawer) drawer.open = true;
-  accessMsg.textContent = "접속키를 확인하지 못했습니다. 이 사이트의 개인 접속키를 입력하고 ‘적용’을 눌러주세요. 키 값은 채팅으로 보내지 마세요.";
+  accessMsg.textContent = "관리자 로그인이 필요합니다. 처음 한 번만 접속키를 입력해 주세요.";
   accessKey.setAttribute("aria-invalid", "true");
   drawer?.scrollIntoView({ behavior: "smooth", block: "center" });
   accessKey.focus({ preventScroll: true });

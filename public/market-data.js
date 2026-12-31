@@ -18,7 +18,9 @@ export function mergeMarketRecord(previous = {}, next = {}) {
     if (previous.quoteValuation) result.quoteValuation = previous.quoteValuation; else delete result.quoteValuation;
     result.quoteValuationAt = previous.quoteValuationAt || previous.quoteAt;
   } else result.quoteValuationAt = next.quoteValuationAt || next.quoteAt;
-  const laterFlow = (next.foreignAsOf || "") >= (previous.foreignAsOf || "") && time(next, "foreignAt") >= time(previous, "foreignAt");
+  // Price and flow requests finish independently; a newer price is not newer flow.
+  const flowTime = row => Date.parse(row.foreignAt || "") || 0;
+  const laterFlow = (next.foreignAsOf || "") >= (previous.foreignAsOf || "") && flowTime(next) >= flowTime(previous);
   const validFlow = [1, 5, 20].some(n => finite(next[`foreign${n}`]));
   if (!validFlow || !laterFlow) restore(result, previous, FLOW);
   for (const n of [1, 5, 20]) {
