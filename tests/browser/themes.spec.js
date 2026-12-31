@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { themeFixture, themeNow } from "../theme-fixtures.js";
+import { themeFixture, themeNow, lumberFixture, lumberNow } from "../theme-fixtures.js";
 import { THEME_CATALOG } from "../../src/theme-catalog.js";
 import themeCloses from "../../src/data/theme-closes.json" with { type: "json" };
 
@@ -85,6 +85,40 @@ test("the real US directory opens by default and exposes all energy members and 
   await page.locator("#themeDirectoryTitle").scrollIntoViewIfNeeded();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
   await page.screenshot({ path: "test-results/theme-us-complete-mobile.png" });
+  expect(errors).toEqual([]); expect(quoteCalls).toEqual([]);
+});
+
+test("a positive theme mean exposes its declining majority and individual LPX and TREX returns", async ({ page }) => {
+  const fixture = lumberFixture(), errors = [], quoteCalls = [];
+  page.on("pageerror", e => errors.push(e.message)); await page.clock.install({ time: lumberNow });
+  await page.route("**/api/themes**", async route => {
+    if (route.request().method() === "POST") { quoteCalls.push(route.request().url()); return route.fulfill({ json: { ok: true, records: [], failures: [] } }); }
+    return route.fulfill({ json: fixture });
+  });
+  await page.goto("/#themes");
+  const card = page.locator("#themeDirectory .t-theme-card");
+  await expect(card).toHaveAttribute("data-tone", "down");
+  await expect(card.locator(".t-card-return")).toHaveText("중앙값-1.46%");
+  await expect(card.locator(".t-summary-stats")).toContainText("단순평균 +5.46%");
+  await expect(card.locator(".t-summary-stats")).toContainText("상승 1 · 하락 7 · 보합 0");
+  await expect(card.locator(".t-distribution-note")).toHaveText("평균은 상승 · 확인 종목 과반 하락");
+  await expect(card.locator(".t-constituent").filter({ hasText: "루이지애나-퍼시픽" })).toContainText("-2.11%");
+  await expect(card.locator(".t-constituent").filter({ hasText: "트렉스" })).toContainText("-1.45%");
+  await expect(card.locator('a[href="https://m.stock.naver.com/worldstock/stock/LPX/total"]')).toHaveAttribute("target", "_blank");
+  await card.locator('[data-theme-select="judal-us-20988"]').click();
+  await expect(page.locator("#themeDetail .t-detail-return")).toContainText("중앙값-1.46%");
+  await expect(page.locator("#themeDetail tbody tr").filter({ hasText: "루이지애나-퍼시픽" })).toContainText("$67.16");
+  await expect(page.locator("#themeDetail tbody tr").filter({ hasText: "CL 워크샵 그룹 ADR" })).toContainText("+59.30%");
+  await page.locator("#themeSort").selectOption("meanRise"); await expect(card.locator(".t-card-return")).toContainText("중앙값");
+  await page.locator("#themeDirectoryTitle").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-results/theme-lumber-distribution-desktop.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await card.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await card.screenshot({ path: "test-results/theme-lumber-distribution-mobile.png" });
+  await page.locator('[data-directory-view="stocks"]').click();
+  await expect(page.locator("#themeSort")).toHaveValue("rise");
+  await expect(page.locator('#themeSort option[value="rise"]')).toHaveText("개별 등락률 높은 순");
+  await expect(page.locator("#themeDirectory tbody tr").first()).toContainText("CL 워크샵 그룹 ADR");
   expect(errors).toEqual([]); expect(quoteCalls).toEqual([]);
 });
 

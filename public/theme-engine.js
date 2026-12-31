@@ -52,27 +52,31 @@ export function themeStockRow(stock, records, date, now = Date.now()) {
 
 export function themeSummary(theme, market, records, session, now = Date.now()) {
   const stocks = theme[market.toLowerCase()] || [], rows = stocks.map(s => themeStockRow(s, records, session.date, now));
-  const confirmed = rows.filter(r => !r.stale && finite(r.close?.changePct)), rising = confirmed.filter(r => r.close.changePct > 0).length;
+  const confirmed = rows.filter(r => !r.stale && finite(r.close?.changePct));
+  const changes = confirmed.map(r => r.close.changePct).sort((a, b) => a - b), count = changes.length;
+  const rising = changes.filter(n => n > 0).length, falling = changes.filter(n => n < 0).length;
   const required = Math.max(2, Math.ceil(stocks.length * .6));
   const reliable = confirmed.length >= required && !session.stale;
-  const mean = confirmed.length ? confirmed.reduce((sum, r) => sum + r.close.changePct, 0) / confirmed.length : null;
+  const mean = count ? changes.reduce((sum, change) => sum + change, 0) / count : null;
+  const median = count ? (changes[Math.floor((count - 1) / 2)] + changes[Math.floor(count / 2)]) / 2 : null;
   const week = confirmed.filter(r => finite(r.weekChange));
-  return { mean, weekMean: week.length >= required ? week.reduce((sum, r) => sum + r.weekChange, 0) / week.length : null,
-    count: confirmed.length, total: stocks.length, rising, breadth: confirmed.length ? rising / confirmed.length : null,
-    reliable, watch: reliable && mean > 0 && rising / confirmed.length >= .5, date: session.date, stale: session.stale, rows };
+  return { mean, median, weekMean: week.length >= required ? week.reduce((sum, r) => sum + r.weekChange, 0) / week.length : null,
+    count, total: stocks.length, rising, falling, unchanged: count - rising - falling, breadth: count ? rising / count : null,
+    reliable, watch: reliable && mean > 0 && median > 0 && rising / count > .5, date: session.date, stale: session.stale, rows };
 }
 
 export function buildThemeView(catalog, records, now = Date.now()) {
   const sessions = { US: themeMarketSession(records, "US", now), KR: themeMarketSession(records, "KR", now) };
   const themes = catalog.themes.map(theme => ({ ...theme, US: themeSummary(theme, "US", records, sessions.US, now), KR: themeSummary(theme, "KR", records, sessions.KR, now) }));
-  return { sessions, themes, signals: themes.filter(t => t.US.watch).sort((a, b) => b.US.mean - a.US.mean) };
+  return { sessions, themes, signals: themes.filter(t => t.US.watch).sort((a, b) => b.US.median - a.US.median || b.US.mean - a.US.mean) };
 }
 
 export function filterThemeView(themes, { search = "", sector = "", market = "US", sort = "rise" } = {}) {
   const term = search.trim().toLowerCase();
+  const metric = sort.startsWith("mean") ? "mean" : "median", direction = sort === "fall" || sort === "meanFall" ? 1 : -1;
   return themes.filter(t => (!sector || t.sector === sector) && (!term || [t.name, t.sector, ...t.us.flatMap(s => [s.name, s.ticker]), ...t.kr.flatMap(s => [s.name, s.code])].join(" ").toLowerCase().includes(term)))
     .sort((a, b) => sort === "name" ? a.name.localeCompare(b.name, "ko") : Number(b[market].reliable) - Number(a[market].reliable)
-      || (finite(a[market].mean) && finite(b[market].mean) ? (sort === "fall" ? 1 : -1) * (a[market].mean - b[market].mean) : finite(a[market].mean) ? -1 : finite(b[market].mean) ? 1 : 0) || a.name.localeCompare(b.name, "ko"));
+      || (finite(a[market][metric]) && finite(b[market][metric]) ? direction * (a[market][metric] - b[market][metric]) : finite(a[market][metric]) ? -1 : finite(b[market][metric]) ? 1 : 0) || a.name.localeCompare(b.name, "ko"));
 }
 
 export function themeMembershipIndex(catalog) {

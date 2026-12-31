@@ -9,7 +9,7 @@ import { parseThemeHistory, fetchThemeQuote } from "../src/theme-quotes.js";
 import { handleThemes } from "../src/themes.js";
 import worker from "../src/worker.js";
 import { buildThemeView, filterThemeView, filterThemeStocks, mergeThemeRecords, naverStockUrl, isCompletedSession, stockKey, themeMembershipIndex, relatedThemes } from "../public/theme-engine.js";
-import { themeNow, themeDates, themeFixture, themeRecord } from "./theme-fixtures.js";
+import { themeNow, themeDates, themeFixture, themeRecord, lumberNow, lumberFixture } from "./theme-fixtures.js";
 
 const stock = THEME_STOCKS.find(s => s.code === "NVDA.O");
 const request = (path = "/api/themes", body) => new Request(`https://test.invalid${path}`, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
@@ -120,6 +120,44 @@ test("one outlier and stale prices cannot produce a Korean watch signal; unknown
   assert.equal(empty.signals.length, 0); assert.equal(empty.themes[0].US.mean, null);
   assert.equal(filterThemeView(view.themes, { search: "IONQ" })[0].id, "quantum");
   assert.equal(filterThemeView(view.themes.filter(t => !t.source), { sector: "반도체" }).length, 5);
+});
+
+test("one +59.30% lumber constituent cannot disguise seven decliners as a broad advance", () => {
+  const fixture = lumberFixture(), view = buildThemeView(fixture.catalog, fixture.snapshot.records, lumberNow), result = view.themes[0].US;
+  assert.ok(Math.abs(result.mean - 5.45625) < 1e-9); assert.ok(Math.abs(result.median + 1.46) < 1e-9);
+  assert.equal(result.count, 8); assert.equal(result.rising, 1); assert.equal(result.falling, 7); assert.equal(result.unchanged, 0);
+  assert.equal(result.reliable, true); assert.equal(result.watch, false); assert.equal(view.signals.length, 0);
+  assert.equal(result.rows.find(r => r.code === "LPX").close.changePct, -2.11);
+  assert.deepEqual(result.rows.map(r => r.code), fixture.catalog.themes[0].us.map(s => s.code), "Computing a median must preserve constituent order");
+});
+
+test("default theme rankings use the median, while explicit mean rankings retain the outlier", () => {
+  const fixture = lumberFixture(), broad = { ...fixture.catalog.themes[0], id: "broad", name: "Broad advance", us: ["AA", "BB"].map(code => ({ market: "US", code, ticker: code, name: code })) };
+  fixture.catalog.themes.push(broad);
+  for (const stock of broad.us) fixture.snapshot.records[stockKey(stock)] = { ...fixture.snapshot.records["US:LPX"], code: stock.code, history: [{ date: "2026-12-30", close: 100, changePct: 2 }] };
+  const { themes, signals } = buildThemeView(fixture.catalog, fixture.snapshot.records, lumberNow);
+  assert.equal(filterThemeView(themes)[0].id, "broad"); assert.equal(filterThemeView(themes, { sort: "fall" })[0].id, "judal-us-20988");
+  assert.equal(filterThemeView(themes, { sort: "meanRise" })[0].id, "judal-us-20988"); assert.equal(filterThemeView(themes, { sort: "meanFall" })[0].id, "broad");
+  assert.deepEqual(signals.map(t => t.id), ["broad"]);
+});
+
+test("median and breadth exclude missing, stale and different-day returns and preserve genuine zeroes", () => {
+  const fixture = lumberFixture(), records = fixture.snapshot.records;
+  records["US:FBIN.K"].history[0].changePct = 0; records["US:TREX.K"].history[0].changePct = null;
+  records["US:LPX"].fetchedAt = new Date(lumberNow - 40 * 3600000).toISOString();
+  const even = buildThemeView(fixture.catalog, records, lumberNow).themes[0].US;
+  assert.equal(even.count, 6); assert.equal(even.falling, 4); assert.equal(even.rising, 1); assert.equal(even.unchanged, 1);
+  assert.ok(Math.abs(even.median + 1.3) < 1e-9);
+  records["US:WFG"].history[0].date = "2026-12-29";
+  const odd = buildThemeView(fixture.catalog, records, lumberNow).themes[0].US;
+  assert.equal(odd.count, 5); assert.equal(odd.median, -1.13);
+});
+
+test("exactly half of constituents rising is not a majority watch signal", () => {
+  const fixture = themeFixture(), quantum = fixture.catalog.themes.find(t => t.id === "quantum");
+  quantum.us.forEach((s, i) => fixture.snapshot.records[stockKey(s)].history[0].changePct = i < 2 ? 10 : -1);
+  const result = buildThemeView(fixture.catalog, fixture.snapshot.records, themeNow).themes.find(t => t.id === "quantum").US;
+  assert.equal(result.mean, 4.5); assert.equal(result.median, 4.5); assert.equal(result.breadth, .5); assert.equal(result.watch, false);
 });
 
 test("partial or older quote responses preserve confirmed sessions and links use verified Naver identifiers", () => {
