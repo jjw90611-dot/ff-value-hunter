@@ -1,19 +1,19 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-31T03:46:02.818Z",
+  "generatedAt": "2027-01-01T03:53:49.249Z",
   "sources": {
     "KOSPI": {
       "url": "https://new.real.download.dws.co.kr/common/master/kospi_code.mst.zip",
-      "downloadedAt": "2026-12-31T03:46:02.757Z",
-      "lastModified": "Thu, 31 Dec 2026 01:55:03 GMT",
-      "sha256": "443a0e1282f5ce86f6f43e973dda2d5f20ce948b5256d5267b5ceedce116003e",
+      "downloadedAt": "2027-01-01T03:53:49.172Z",
+      "lastModified": "Fri, 01 Jan 2027 01:55:03 GMT",
+      "sha256": "68ad78e4c2b35dbc802d4f7d0ffbf7ae478af43554c0b296746e51c4857e98d5",
       "count": 907
     },
     "KOSDAQ": {
       "url": "https://new.real.download.dws.co.kr/common/master/kosdaq_code.mst.zip",
-      "downloadedAt": "2026-12-31T03:46:02.759Z",
-      "lastModified": "Thu, 31 Dec 2026 01:55:03 GMT",
-      "sha256": "e121bb9697c5979b5c6ffee7f902fb1a60b44f0ed3fad136679fabda49858332",
+      "downloadedAt": "2027-01-01T03:53:49.180Z",
+      "lastModified": "Fri, 01 Jan 2027 01:55:03 GMT",
+      "sha256": "f9365803352dc344eec90aa1307353882ce703a2bad901cc1dd4a41697027496",
       "count": 1765
     }
   },
@@ -43508,7 +43508,7 @@
         "revenue": 193,
         "operatingIncome": -215,
         "netIncome": -579,
-        "roe": -56
+        "roe": -54
       },
       "risk": {
         "suspended": false,
